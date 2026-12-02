@@ -1,6 +1,6 @@
 # Roadmap
 
-## v0.1.0 · Core audio engine (in development)
+## v0.1.0 · Core audio engine
 
 - [x] Cargo workspace, Apache-2.0 licensing, dependency audit, CI configuration, and manual test instructions.
 - [x] Independent players, shared worker and stream budgets, explicit source inputs, custom sources, technical metadata, and lifecycle events.
@@ -8,7 +8,7 @@
 - [x] Local file input, direct HTTP(S) streaming with backpressure, and a device playback CLI.
 - [x] Play, stop, pause, resume, replacement, frame position, and cooperative cancellation.
 - [x] Complete all six manual Windows checks, including extended WAV and FLAC listening tests and Ctrl+C.
-- [ ] Verify hosted Windows, Linux, and macOS CI.
+- [x] Verify hosted Windows, Linux, and macOS CI.
 - [x] Decode local and streamed MP3 with generated CBR and VBR fixtures, bounded tag skipping, and trimming from usable encoder timing metadata.
 - [x] Complete the Windows MP3 listening and CLI checks.
 - [x] Evaluate permissive codec and container candidates for the next formats. Record licensing and streaming trade-offs in the dependency notes.

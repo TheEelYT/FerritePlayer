@@ -308,6 +308,6 @@ The usual technical metadata appears, followed by the fixture title `FerritePlay
 
 Windows x86-64 passed 39 default workspace tests, 41 all-feature workspace tests, 30 local-only PCM tests, and 32 local-only Opus tests, including doctests. Formatting, Clippy, Rustdoc, default and all-feature release builds, headless compilation, package verification, workflow linting, and the transitive license audit passed.
 
-Debian x86-64 in Docker with Rust 1.89.0 passed the 39 default and 41 all-feature tests and the all-feature release build. This verified the minimum Rust version on Linux. Hosted CI and macOS verification remain pending.
+Debian x86-64 in Docker with Rust 1.89.0 passed the 39 default and 41 all-feature tests and the all-feature release build. This verified the minimum Rust version on Linux. The candidate commit also passed hosted Windows, Linux, and macOS build and test jobs, the minimum-Rust feature checks, and the dependency license audit. [GitHub Actions run 46800141259](https://github.com/TheEelYT/FerritePlayer/actions/runs/46800141259)
 
 The Windows release CLI completed device playback from a validated HTTP range. The range benchmark reported 25 PCM frames and 0.500 seconds. The stalled fixture emitted both stall and recovery messages and reported device underrun samples. The MP3 title and the public HTTPS MP3 path both passed CLI checks. All three manual Windows 0.1.0 candidate checks passed.

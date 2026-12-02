@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0
 
 - Established the Apache-2.0 Cargo workspace with the embeddable `ferrite-player` library and `ferrite-cli`.
 - Added WAV and native FLAC playback from local files, direct HTTP(S), and custom sources. Exposed technical metadata, playback position, and lifecycle events.

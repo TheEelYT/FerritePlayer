@@ -2,7 +2,7 @@
 
 A lightweight, high-performance, extensible audio player library written in Rust, inspired by LavaPlayer. Designed for Discord music bots and general-purpose audio streaming.
 
-The current development build plays mono and stereo WAV, native FLAC, and MP3 files and streams. FerritePlayer owns decoding, resampling, channel conversion, and bounded buffering. Your application consumes PCM frames or enables the optional Opus encoder. A standalone CLI plays audio through your default device and can probe inputs or measure decode throughput.
+FerritePlayer 0.1.0 plays mono and stereo WAV, native FLAC, and MP3 files and streams. FerritePlayer owns decoding, resampling, channel conversion, and bounded buffering. Your application consumes PCM frames or enables the optional Opus encoder. A standalone CLI plays audio through your default device and can probe inputs or measure decode throughput.
 
 ## Build and listen
 
@@ -20,6 +20,15 @@ cargo run --release -p ferrite-cli -- benchmark "song.flac"
 `play`, `probe`, and `benchmark` also accept direct HTTP(S) URLs serving supported audio. The CLI exposes `--allow-private-http` for trusted local testing. Ctrl+C cancels processing or playback. The benchmark measures one run of the pipeline without playing it through a device. See [TESTING.md](TESTING.md) for reproducible Windows steps and expected results.
 
 ## Embed the library
+
+Depend on the GitHub release tag from Cargo.
+
+```toml
+[dependencies]
+ferrite-player = { git = "https://github.com/TheEelYT/FerritePlayer.git", tag = "v0.1.0" }
+```
+
+For a local checkout, use its library crate as a path dependency.
 
 ```toml
 [dependencies]
