@@ -1,0 +1,20 @@
+# FerritePlayer project instructions
+
+FerritePlayer is an independent Apache-2.0 Rust audio library and CLI for desktop and streaming use. Keep commands for bots, permissions, guilds, storage, and transport-specific application logic in their own projects. LavaPlayer is a reference for behavior. Use the Rust library's public API as the downstream entry point. Keep source resolution, demux and decode, DSP, and output adapter responsibilities distinct. Add workspace crates when they have real consumers or independent dependencies.
+
+## Engineering decisions
+
+- Keep embedders free of Discord, local device, and external executable requirements. The CLI owns CPAL. Optional libopus builds from source and needs CMake and a C compiler.
+- Keep async I/O and blocking decode work separate, reserve bounded frame capacity before scheduling work, and use shared worker limits. Avoid dedicated threads per player. Drop and stop must release the session and cancel network reads. Keep errors and terminal playback events distinct.
+- Treat source data and URLs as untrusted. Keep local file access and non-public HTTP destinations disabled by default in the library. Do not route remote identifiers to the local file source. Enforce address policy on literals, DNS results, and redirects. Bound media reads, queues, and resources. Custom source implementations are trusted and must cooperate with cancellation.
+- MP3 uses NanoMP3 with default features disabled and reads a bounded frame at a time. Preserve forward-only decoding, keep metadata reads bounded, and report unknown duration when the stream has no usable timing header.
+- Seeking prepares a replacement stream under the normal resource limits and preserves the current session on error or cancellation. Keep forward seeks cooperative. HTTP WAV range requests require a strong ETag and exact 206 response on the validated URL.
+- Cap parsed tag blocks and sanitize text before display. Emit stall/recovery from the engine's frame wait, and report actual underruns from the output adapter.
+- Keep public types independent of codec, DSP, and HTTP libraries where practical. Preserve PCM as an independent output and plan compatible Opus passthrough separately from encoding. Measure performance before making comparisons.
+- Avoid unsafe Rust in FerritePlayer. Discuss mandatory copyleft additions with the owner first, retain third-party notices, and audit transitives. Symphonia and RustyPipe are excluded from the initial dependency graph. See [docs/dependencies.md](docs/dependencies.md).
+
+## Workflow and verification
+
+Develop and test on `dev`. Reserve `main` for verified code and `release/X.Y.Z` for released versions. Run formatting, Clippy, tests, release builds, docs, relevant feature combinations, and license checks. Follow the exact commands in [CONTRIBUTING.md](CONTRIBUTING.md). Maintain [TESTING.md](TESTING.md) with manual steps, expected behavior, result blanks, and observations. Report observed results separately from work awaiting manual or cross-platform verification. Give the owner a chance to test and resolve any issues. Do not push, merge unverified changes into `main`, or publish a stable release without authorization.
+
+Keep [README.md](README.md), [ROADMAP.md](ROADMAP.md), and [CHANGELOG.md](CHANGELOG.md) aligned with what is implemented and verified. Record important architectural changes here and in [docs/architecture.md](docs/architecture.md).

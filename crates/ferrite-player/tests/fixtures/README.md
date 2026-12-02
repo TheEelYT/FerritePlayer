@@ -1,0 +1,29 @@
+# Generated audio fixture
+
+`tone.flac` is a generated 440 Hz sine wave, mono, 48 kHz, 16-bit, with a duration of 250 ms. It contains no recordings or third-party compositions. It is distributed under the project license. WAV integration tests synthesize their own samples in memory.
+
+Regenerate the FLAC fixture with this command from this folder. FFmpeg is only a fixture-generation tool.
+
+```sh
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=0.25" -map_metadata -1 -c:a flac -metadata_header_padding 0 tone.flac
+```
+
+
+`stereo.flac` contains two generated tones, 440 Hz on the left and 660 Hz on the right, for 100 ms at 48 kHz and 24 bit. It follows the same licensing terms.
+
+```sh
+ffmpeg -f lavfi -i "aevalsrc=0.2*sin(2*PI*440*t)|0.1*sin(2*PI*660*t):sample_rate=48000:duration=0.1" -map_metadata -1 -c:a flac -sample_fmt s32 -bits_per_raw_sample 24 -metadata_header_padding 0 stereo.flac
+```
+
+
+## MP3 fixtures
+
+`mp3-vbr.mp3` contains two seconds of generated stereo tones at 44.1 kHz with ID3v2, ID3v1, and Xing timing. The two CBR fixtures are short mono tones without tags or a Xing/Info header. They cover MPEG-2 at 16 kHz and MPEG-2.5 at 8 kHz. These are generated signals distributed under the project license.
+
+Regenerate the fixtures in this folder with FFmpeg and libmp3lame. Playback and the test suite use the checked-in files.
+
+```sh
+ffmpeg -f lavfi -i 'aevalsrc=0.16*sin(2*PI*440*t)|0.12*sin(2*PI*660*t):s=44100:d=2' -af 'afade=t=in:d=0.015,afade=t=out:st=1.985:d=0.015' -map_metadata -1 -metadata 'title=FerritePlayer generated VBR tone' -c:a libmp3lame -q:a 4 -write_xing 1 -id3v2_version 3 -write_id3v1 1 mp3-vbr.mp3
+ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=16000:duration=0.3' -map_metadata -1 -c:a libmp3lame -b:a 32k -write_xing 0 -id3v2_version 0 mp3-cbr-16k.mp3
+ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=8000:duration=0.3' -map_metadata -1 -c:a libmp3lame -b:a 16k -write_xing 0 -id3v2_version 0 mp3-cbr-8k.mp3
+```
