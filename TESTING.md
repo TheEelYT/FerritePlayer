@@ -311,3 +311,106 @@ Windows x86-64 passed 39 default workspace tests, 41 all-feature workspace tests
 Debian x86-64 in Docker with Rust 1.89.0 passed the 39 default and 41 all-feature tests and the all-feature release build. This verified the minimum Rust version on Linux. The candidate commit also passed hosted Windows, Linux, and macOS build and test jobs, the minimum-Rust feature checks, and the dependency license audit. [GitHub Actions run 46800141259](https://github.com/TheEelYT/FerritePlayer/actions/runs/46800141259)
 
 The Windows release CLI completed device playback from a validated HTTP range. The range benchmark reported 25 PCM frames and 0.500 seconds. The stalled fixture emitted both stall and recovery messages and reported device underrun samples. The MP3 title and the public HTTPS MP3 path both passed CLI checks. All three manual Windows 0.1.0 candidate checks passed.
+
+## 0.2.0 Songbird PCM preview
+
+### Headless adapter check
+
+Build the optional driver and feed generated fixtures through Songbird's input reader. No Discord account or audio device is required. Add CMake to PATH using [CONTRIBUTING.md](CONTRIBUTING.md).
+
+```powershell
+cargo test -p ferrite-songbird --no-default-features --features driver --locked
+cargo test -p ferrite-player --no-default-features --features opus --locked
+```
+
+**Expected** The adapter tests preserve stereo channels and the last partial frame, convert mono to 48 kHz stereo, observe independent gains and source policy, and release a stalled source when the input drops. The standalone Opus test still encodes and decodes 20 ms packets.
+
+**Result** Pass
+
+**Observations** ______
+
+### Live Discord voice check
+
+The headless check above is the Windows verification for this preview. Run this listening check once a separate application can join a Discord voice channel using Songbird and send it audio through the [FerritePlayer integration](crates/ferrite-songbird/README.md). Join the same channel to listen.
+
+1. Configure Songbird's stereo mixer. Play a local test file with distinct left and right audio, using a FerritePlayer manager that permits local files.
+2. Play a direct public HTTPS URL for a supported audio file. Try pause, resume, and stop through the Songbird track handle.
+3. Play a local file with a recognizable cue partway through. Prepare a replacement at that offset with `PcmOptions::start_at`, then pass it to `play_only_input`. Let the replacement play to the end.
+
+**Expected** Both sources are audible in the voice channel. Left and right remain distinct, and pause, resume, and stop are audible. The replacement begins near the chosen cue and plays through its tail. If the application logs both event streams, use Songbird's track-end event to check mixer completion.
+
+**Result** Pass for joining and playback (owner-reported)
+
+**Observations** The owner reported that the separate Rust bot passed its checks, including joining a Discord voice channel and playing FerritePlayer audio.
+
+### Automated verification
+
+Windows passed formatting, Clippy, default and all-feature workspace tests, standalone Opus tests, the minimal library tests and no-default-feature workspace check, the release build, and rustdoc. Linux with Rust 1.89 passed the driver-only adapter tests and checked the all-feature workspace. The all-feature license audit passed. macOS verification is pending for this preview.
+
+## 0.2.0 Ogg Opus input
+
+### Probe and listen on Windows
+
+Set up CMake as shown in [CONTRIBUTING.md](CONTRIBUTING.md). Run these commands from the FerritePlayer directory.
+
+```powershell
+$audio = 'crates/ferrite-player/tests/fixtures/stereo.opus'
+cargo run -p ferrite-cli --release --features opus --locked -- probe $audio
+cargo run -p ferrite-cli --release --features opus --locked -- play --volume 0.5 $audio
+cargo run -p ferrite-cli --release --features opus --locked -- play --start 0.75 --volume 0.5 $audio
+cargo run -p ferrite-cli --release --features opus --locked -- benchmark $audio
+```
+
+**Expected** The probe reports OggOpus, 48,000 Hz, stereo, and the generated title. The probe reports unknown duration. The full tone plays for about 1.375 seconds with different pitches on each side. The offset command plays the final 0.625 seconds. The benchmark processes 1.375 seconds of PCM.
+
+**Result** Pass
+
+**Observations** ______
+
+### Listen through the existing Songbird bot
+
+Enable `features = ["opus"]` on the bot's local `ferrite-player` dependency and set the operator-configured test file to `stereo.opus` from the FerritePlayer fixture folder. Rebuild the bot, join the test voice channel, and play the fixture with the stereo mixer.
+
+**Expected** The two tones reach the Discord voice channel through the PCM adapter. Both pitches are audible and the track finishes promptly.
+
+**Result** Pass
+
+**Observations** The owner heard both the left and right channels in the Discord voice channel.
+
+### Automated verification
+
+Windows passed 39 default workspace tests and 52 all-feature workspace tests, including doctests. The minimal core and standalone Opus test suites, formatting, Clippy, rustdoc, and the all-feature release build passed. Debian x86-64 with Rust 1.89 passed both core Opus test configurations and checked the all-feature workspace. The all-feature license audit passed.
+
+The Windows release CLI probe reported Ogg Opus, 48 kHz stereo, and the generated title. The full benchmark delivered 69 PCM blocks and 1.375 seconds. Starting at 0.750 seconds delivered 32 PCM blocks and 0.625 seconds. macOS verification is pending.
+
+## 0.2.0 Songbird source Opus preview
+
+### Confirm packets and fallback without credentials
+
+Set up CMake as described in [CONTRIBUTING.md](CONTRIBUTING.md). Run the test from the FerritePlayer directory.
+
+```powershell
+cargo test -p ferrite-songbird --no-default-features --features passthrough --locked
+```
+
+**Expected** The eligible fixture reaches Songbird as 70 original packets timed at 20 ms each. Songbird's input decoder can decode the packets when tested after bypassing the first five. The regular Ogg Opus file, non-unity initial gain, and a nonzero starting offset use PCM.
+
+**Result** Pass
+
+**Observations** ______
+
+### Listen in Discord and check the selected path
+
+Enable the adapter's `passthrough` feature in the test bot and use [`prepare_audio`](crates/ferrite-songbird/README.md#opt-in-to-source-opus). Log the returned `path`. In the stereo mixer and with only one track playing at unity gain, play `stereo-passthrough.opus` from the FerritePlayer fixtures. Then play `stereo.opus`. Repeat the compatible fixture with initial gain 0.5 if the client exposes that setting.
+
+**Expected** The first fixture reports `SourceOpus` and both channels play. The regular fixture reports `Pcm` and preserves its normal trims. Initial gain 0.5 also reports `Pcm` and plays at a lower level. Use the Songbird end event to check completion on each path.
+
+**Result** Pass
+
+**Observations** The owner reported that all three Stevebot profiles passed. The compatible stereo file selected SourceOpus at unity gain. The normally trimmed file and the compatible file at half gain selected PCM.
+
+### Automated verification
+
+Windows passed 39 default and 57 all-feature workspace tests, including doctests. The driver-only and passthrough feature suites, standalone core Opus tests, formatting, Clippy, rustdoc, and the all-feature release build passed. Debian x86-64 with Rust 1.89 passed the passthrough adapter tests, core Opus tests, and all-feature workspace check. Workflow linting and the dependency license audit passed.
+
+The Windows release CLI decoded 1.400 seconds from the packet-preserving fixture and 1.375 seconds from the normally trimmed fixture. Songbird's input reader returned 70 byte-identical packets with 20 ms timestamps. The live playback checks above cover the prepared audio paths. Direct inspection of Discord packets, live mixer transitions, and macOS verification are pending.

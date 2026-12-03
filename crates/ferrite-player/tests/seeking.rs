@@ -303,6 +303,22 @@ async fn forward_only_inputs_and_idle_players_report_seek_errors() {
 
 #[cfg(feature = "opus")]
 #[tokio::test]
+async fn ogg_opus_local_seek_matches_uninterrupted_decode() {
+    let manager = manager();
+    let input = fixture("stereo.opus");
+    let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+    player.play(&input).await.unwrap();
+    let reference = collect_pcm(&mut player).await;
+    player.play(&input).await.unwrap();
+    player.next_frame().await.unwrap().unwrap();
+    let target = Duration::from_millis(513);
+    assert_eq!(player.seek(target).await.unwrap(), target);
+    let seeked = collect_pcm(&mut player).await;
+    assert_eq!(seeked, reference[513 * 48 * 2..]);
+}
+
+#[cfg(feature = "opus")]
+#[tokio::test]
 async fn opus_after_seek_has_fresh_encoder_state() {
     let manager = manager();
     let config = PlayerConfig {

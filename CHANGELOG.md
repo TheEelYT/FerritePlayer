@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (release candidate)
+
+- Added the optional `ferrite-songbird` PCM adapter with bounded handoff, startup offsets, and independent track events.
+- Unified optional FerritePlayer and Songbird Opus encoding on the same bundled libopus binding.
+- Added opt-in Ogg Opus decoding for mono and stereo local files, direct HTTP streams, and custom sources. Local seeking decodes forward, and playback honors source gain and sample trimming.
+- Added opt-in Songbird passthrough for bounded, compatible local stereo Ogg Opus. Other inputs use the PCM path.
+
 ## 0.1.0
 
 - Established the Apache-2.0 Cargo workspace with the embeddable `ferrite-player` library and `ferrite-cli`.

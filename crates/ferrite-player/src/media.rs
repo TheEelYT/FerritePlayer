@@ -17,6 +17,8 @@ use crate::{
 };
 
 use crate::mp3::{self, Mp3Reader};
+#[cfg(feature = "opus")]
+use crate::ogg_opus::{self, OpusReader};
 
 const READ_BUDGET: usize = 2 * 1024 * 1024;
 const MAX_READ_TIME: Duration = Duration::from_secs(15);
@@ -109,6 +111,8 @@ enum Reader {
     Wav(Box<hound::WavReader<MediaReader>>),
     Flac(Box<FlacReader<FlacInput<MediaReader>>>),
     Mp3(Box<Mp3Reader<MediaReader>>),
+    #[cfg(feature = "opus")]
+    Opus(Box<OpusReader<MediaReader>>),
 }
 
 pub(crate) struct Decoder {
@@ -183,6 +187,25 @@ impl Decoder {
                     info.samples,
                     tags,
                 )
+            }
+            #[cfg(feature = "opus")]
+            b"OggS" => {
+                let (opus, channels, tags) = OpusReader::open(reader)?;
+                (
+                    Reader::Opus(Box::new(opus)),
+                    Container::OggOpus,
+                    ogg_opus::SAMPLE_RATE,
+                    channels,
+                    32,
+                    None,
+                    tags,
+                )
+            }
+            #[cfg(not(feature = "opus"))]
+            b"OggS" => {
+                return Err(Error::UnsupportedStream(
+                    "Ogg Opus requires the opus feature",
+                ));
             }
             _ if mp3::matches_magic(&magic) => {
                 let mut mp3 = Box::new(Mp3Reader::open(reader)?);
@@ -267,6 +290,15 @@ impl Decoder {
         Ok(())
     }
 
+    #[cfg(feature = "opus")]
+    pub(crate) fn collect_stereo_opus_packets(&mut self) -> Result<Option<Vec<Vec<u8>>>> {
+        let Reader::Opus(opus) = &mut self.reader else {
+            return Ok(None);
+        };
+        self.budget.store(READ_BUDGET, Ordering::Relaxed);
+        opus.collect_stereo_packets()
+    }
+
     /// Append up to the requested number of interleaved sample frames.
     pub(crate) fn read(&mut self, frames: usize, output: &mut Vec<f32>) -> Result<()> {
         let channels = usize::from(self.metadata.channels);
@@ -290,6 +322,8 @@ impl Decoder {
                 }
             }
             Reader::Mp3(mp3) => mp3.read(frames, output)?,
+            #[cfg(feature = "opus")]
+            Reader::Opus(opus) => opus.read(frames, output)?,
             Reader::Flac(flac) => {
                 let mut remaining = frames as u32;
                 while remaining != 0 {

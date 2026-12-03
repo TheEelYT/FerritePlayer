@@ -1,0 +1,27 @@
+[package]
+name = "ferrite-songbird"
+description = "Songbird voice input adapter for FerritePlayer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[features]
+default = []
+driver = ["dep:ferrite-player", "dep:songbird", "dep:symphonia", "dep:tokio", "dep:opus2"]
+passthrough = ["driver", "ferrite-player/opus"]
+
+[dependencies]
+ferrite-player = { version = "0.2.0", path = "../ferrite-player", default-features = false, optional = true }
+songbird = { version = "0.6.1", default-features = false, features = ["driver", "native", "tungstenite"], optional = true }
+# Enable the raw f32 PCM decoder in Songbird's Symphonia registry.
+symphonia = { version = "0.5.5", default-features = false, features = ["pcm"], optional = true }
+tokio = { version = "1.54", features = ["macros", "rt", "sync"], optional = true }
+# Also enable vendored libopus for driver-only builds.
+opus2 = { version = "0.4.0", features = ["bundled"], optional = true }
+
+[dev-dependencies]
+hound = "3.5.1"
+tokio = { version = "1.54", features = ["rt-multi-thread", "time"] }

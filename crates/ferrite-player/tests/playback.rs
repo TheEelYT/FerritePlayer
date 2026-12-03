@@ -11,6 +11,11 @@ const FIXTURE: &[u8] = include_bytes!("fixtures/tone.flac");
 
 const MP3_VBR: &[u8] = include_bytes!("fixtures/mp3-vbr.mp3");
 
+#[cfg(feature = "opus")]
+const OGG_OPUS: &[u8] = include_bytes!("fixtures/stereo.opus");
+#[cfg(feature = "opus")]
+const OPUS_FIXTURE_FRAMES: usize = 66_000;
+
 struct MemorySource(Arc<[u8]>);
 
 impl AudioSource for MemorySource {
@@ -684,6 +689,123 @@ async fn encoded_packets_decode_and_cover_lookahead_and_final_padding() {
     assert_eq!(player.position(), Duration::from_millis(40));
 }
 
+#[cfg(feature = "opus")]
+#[tokio::test]
+async fn ogg_opus_preserves_trimmed_length_stereo_and_tags() {
+    let manager = manager(OGG_OPUS, ManagerConfig::default()).await;
+    let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+    let metadata = player.play(&input()).await.unwrap();
+    assert_eq!(metadata.container, Container::OggOpus);
+    assert_eq!((metadata.sample_rate, metadata.channels), (48_000, 2));
+    assert_eq!(metadata.source_bits_per_sample(), None);
+    assert_eq!(metadata.duration, None);
+    assert_eq!(
+        metadata.tags.title.as_deref(),
+        Some("FerritePlayer generated stereo Opus")
+    );
+    let pcm = collect(&mut player).await;
+    assert_eq!(pcm.len(), OPUS_FIXTURE_FRAMES * 2);
+    let (stereo, _) = pcm.as_chunks::<2>();
+    let (left, right) = stereo.iter().fold((0.0, 0.0), |(l, r), frame| {
+        (l + frame[0].powi(2), r + frame[1].powi(2))
+    });
+    assert!(right > 0.0 && left > 2.0 * right);
+    assert!(stereo.iter().any(|frame| frame[0] * frame[1] < -0.01));
+}
+
+#[cfg(feature = "opus")]
+#[tokio::test]
+async fn ogg_opus_corrupt_or_truncated_tail_reports_failure() {
+    let mut corrupt = OGG_OPUS.to_vec();
+    *corrupt.last_mut().unwrap() ^= 1;
+    let truncated = &OGG_OPUS[..OGG_OPUS.len() - 1];
+    for (bytes, reason) in [
+        (&corrupt[..], "Ogg page failed validation"),
+        (truncated, "Ogg page read failed"),
+    ] {
+        let manager = manager(bytes, ManagerConfig::default()).await;
+        let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+        let mut events = player.subscribe();
+        player.play(&input()).await.unwrap();
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                match player.next_frame().await {
+                    Ok(Some(_)) => continue,
+                    Err(Error::Decode(message)) if message.contains(reason) => break,
+                    other => panic!("expected Ogg decode failure, got {other:?}"),
+                }
+            }
+            loop {
+                if let PlaybackEvent::Failed { message } = events.recv().await.unwrap() {
+                    assert!(message.contains(reason));
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[cfg(feature = "opus")]
+#[tokio::test]
+async fn source_opus_snapshot_preserves_packets_and_holds_a_player_slot() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stereo-passthrough.opus");
+    let file = Input::File(path);
+    let restricted = AudioPlayerManager::new(ManagerConfig::default()).unwrap();
+    assert!(matches!(
+        restricted.prepare_stereo_opus(&file).await,
+        Err(Error::LocalFileDenied)
+    ));
+    assert!(
+        restricted
+            .prepare_stereo_opus(&input())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let manager = AudioPlayerManager::new(ManagerConfig {
+        max_players: 1,
+        allow_local_files: true,
+        ..ManagerConfig::default()
+    })
+    .unwrap();
+    let mut track = manager.prepare_stereo_opus(&file).await.unwrap().unwrap();
+    assert_eq!(track.len(), 70);
+    assert_eq!(
+        track.metadata().duration,
+        Some(Duration::from_millis(1_400))
+    );
+    assert!(matches!(
+        manager.create_player(PlayerConfig::default()),
+        Err(Error::Capacity("player"))
+    ));
+
+    let mut ogg = ogg::PacketReader::new(Cursor::new(include_bytes!(
+        "fixtures/stereo-passthrough.opus"
+    )));
+    assert!(
+        ogg.read_packet_expected()
+            .unwrap()
+            .data
+            .starts_with(b"OpusHead")
+    );
+    assert!(
+        ogg.read_packet_expected()
+            .unwrap()
+            .data
+            .starts_with(b"OpusTags")
+    );
+    for packet in &mut track {
+        assert_eq!(packet, ogg.read_packet_expected().unwrap().data);
+    }
+    assert!(ogg.read_packet().unwrap().is_none());
+    drop(track);
+    manager.create_player(PlayerConfig::default()).unwrap();
+}
+
 #[cfg(feature = "http")]
 mod http {
     use super::*;
@@ -772,6 +894,45 @@ mod http {
             assert_eq!(player.next_frame().await.unwrap().unwrap().sample_frames, 960);
             finish.send(()).unwrap();
             assert_eq!(collect(&mut player).await.len(), (96_000 - 960) * 2);
+            server.await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[cfg(feature = "opus")]
+    #[tokio::test]
+    async fn ogg_opus_frames_arrive_before_http_upload_finishes() {
+        fn after_page(data: &[u8], start: usize) -> usize {
+            assert_eq!(&data[start..start + 4], b"OggS");
+            let table = start + 27;
+            let body = table + usize::from(data[start + 26]);
+            body + data[table..body]
+                .iter()
+                .copied()
+                .map(usize::from)
+                .sum::<usize>()
+        }
+
+        tokio::time::timeout(TIMEOUT, async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}/audio", listener.local_addr().unwrap());
+            let (finish, wait) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = request(&listener).await;
+                socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: audio/ogg\r\nConnection: close\r\n\r\n").await.unwrap();
+                let first_audio_end = (0..3).fold(0, |offset, _| after_page(OGG_OPUS, offset));
+                assert!(first_audio_end < OGG_OPUS.len());
+                chunk(&mut socket, &OGG_OPUS[..2]).await;
+                chunk(&mut socket, &OGG_OPUS[2..first_audio_end]).await;
+                wait.await.unwrap();
+                chunk(&mut socket, &OGG_OPUS[first_audio_end..]).await;
+                socket.write_all(b"0\r\n\r\n").await.unwrap();
+            });
+            let manager = private_test_manager();
+            let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+            assert_eq!(player.play(&Input::Http(url)).await.unwrap().container, Container::OggOpus);
+            assert_eq!(player.next_frame().await.unwrap().unwrap().sample_frames, 960);
+            finish.send(()).unwrap();
+            assert_eq!(collect(&mut player).await.len(), (OPUS_FIXTURE_FRAMES - 960) * 2);
             server.await.unwrap();
         }).await.unwrap();
     }

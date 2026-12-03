@@ -34,12 +34,16 @@ mod dsp;
 mod http;
 mod media;
 mod mp3;
+#[cfg(feature = "opus")]
+mod ogg_opus;
 mod player;
 mod source;
 mod tags;
 
 use std::{io, time::Duration};
 
+#[cfg(feature = "opus")]
+pub use player::StereoOpusTrack;
 pub use player::{
     AudioPlayerManager, EventReceiveError, ManagerConfig, PlaybackEvents, Player, PlayerConfig,
 };
@@ -64,7 +68,7 @@ pub enum Error {
     LocalFileDenied,
     #[error("source failed: {0}")]
     Source(String),
-    #[error("input is not recognized as WAV, native FLAC, or MP3")]
+    #[error("input format is not supported by this build")]
     UnsupportedFormat,
     #[error("unsupported stream: {0}")]
     UnsupportedStream(&'static str),
@@ -97,6 +101,7 @@ pub enum Container {
     Wav,
     Flac,
     Mp3,
+    OggOpus,
 }
 
 /// Displayable text tags. Each value is limited to 256 Unicode characters.
@@ -115,7 +120,7 @@ pub struct TrackMetadata {
     pub container: Container,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Source bit depth for WAV and FLAC, or decoded f32 precision for MP3.
+    /// Source bit depth for WAV and FLAC, or decoded f32 precision for MP3 and Opus.
     pub bits_per_sample: u16,
     pub duration: Option<Duration>,
     pub tags: TrackTags,
@@ -124,7 +129,7 @@ pub struct TrackMetadata {
 impl TrackMetadata {
     /// The bit depth encoded in the source, when the format has one.
     pub fn source_bits_per_sample(&self) -> Option<u16> {
-        (self.container != Container::Mp3).then_some(self.bits_per_sample)
+        matches!(self.container, Container::Wav | Container::Flac).then_some(self.bits_per_sample)
     }
 }
 

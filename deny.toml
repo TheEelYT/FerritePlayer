@@ -14,7 +14,19 @@ allow = [
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "ISC",
     "MIT",
     "Unicode-3.0",
     "Zlib",
+]
+
+# File-level copyleft is confined to the opt-in Songbird driver graph.
+exceptions = [
+    { name = "hpke-rs", allow = ["MPL-2.0"] },
+    { name = "hpke-rs-crypto", allow = ["MPL-2.0"] },
+    { name = "hpke-rs-rust-crypto", allow = ["MPL-2.0"] },
+    { name = "symphonia", allow = ["MPL-2.0"] },
+    { name = "symphonia-codec-pcm", allow = ["MPL-2.0"] },
+    { name = "symphonia-core", allow = ["MPL-2.0"] },
+    { name = "symphonia-metadata", allow = ["MPL-2.0"] },
 ]

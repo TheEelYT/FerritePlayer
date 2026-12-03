@@ -1,12 +1,12 @@
 # Architecture
 
-The workspace has two crates. `ferrite-player` exposes the API and keeps media, DSP, sources, HTTP, and session orchestration in internal modules. `ferrite-cli` is a separate consumer and owns CPAL and the audio device buffer. Split internal modules into crates when independent build requirements or consumers justify the boundary.
+`ferrite-player` exposes the library API and keeps media, DSP, sources, HTTP, and session orchestration in internal modules. `ferrite-cli` owns CPAL and the audio device buffer. `ferrite-songbird` is an opt-in consumer that owns the Songbird PCM handoff. Split internal modules into crates when independent build requirements or consumers justify the boundary.
 
 ## Stream lifecycle
 
 ```text
 Explicit input → local, HTTP, or registered source → bounded reader
-  → header probe → WAV/FLAC/MP3 decode → mono/stereo conversion → optional resampling
+  → header probe → WAV/FLAC/MP3/Ogg Opus decode → mono/stereo conversion → optional resampling
   → gain and clipping → PCM or libopus → bounded frame queue → application output
 ```
 
@@ -34,11 +34,17 @@ The MP3 reader consumes MPEG Layer III frames and feeds the NanoMP3 decoder one 
 
 Free-format MP3, trailing APE tags, embedded artwork, and recovery after corruption remain outside the current reader's scope.
 
+## Ogg Opus input
+
+With the `opus` feature, the engine decodes mono and stereo Ogg Opus mapping family 0 at 48 kHz. It validates each page's checksum, sequence, packet continuation, and granule position, and bounds packet assembly before calling the Ogg reader. OpusTags uses the shared Vorbis comment parser under a 64 KiB packet limit. The audio packet cap is 61,440 bytes, and the decoder reuses a PCM buffer for up to 120 ms. Audio is emitted with the header gain, pre-skip, and final granule trimming applied. Metadata is available after the headers. Duration is unknown at probe time because the reader starts playback without scanning the tail.
+
+A local seek reopens the source and decodes forward under the existing worker and cancellation limits. HTTP and custom streams use forward-only playback. The reader supports one logical stream at a time and stops at its end. Multiplexed streams, multichannel mappings, and WebM are outside this milestone. [Ogg Opus specification](https://www.rfc-editor.org/rfc/rfc7845)
+
 ## Output contracts
 
 PCM is interleaved f32, with one or two channels at configurable rates from 8 through 192 kHz. Frames have an integral number of sample frames at the selected rate and duration. Gain is linear with clipping at full scale. Rubato preserves duration to a whole output sample and discards filter startup delay. The processing path bypasses conversion when the source and requested output already match.
 
-With `opus`, each returned packet represents 20 ms at 48 kHz. Consumers that store a stream need the encoder's lookahead from `Player::opus_lookahead` and the sum of valid source sample frames. A final packet may carry padding or flush the last delayed samples with a valid sample count of zero. The default library output is PCM. The headless CLI uses 128 kbps for its Opus benchmark. Source Opus decoding and passthrough are future work.
+With `opus`, each returned packet represents 20 ms at 48 kHz. Consumers that store a stream need the encoder's lookahead from `Player::opus_lookahead` and the sum of valid source sample frames. A final packet may carry padding or flush the last delayed samples with a valid sample count of zero. The default library output is PCM. The headless CLI uses 128 kbps for its Opus benchmark. Ogg Opus sources can decode to PCM through the engine. The Songbird adapter can also request original packets from eligible local files.
 
 ## Playback diagnostics
 
@@ -48,6 +54,22 @@ A single `next_frame` wait reaching 500 ms emits `Stalled`. The next delivered f
 
 Local paths require explicit authorization through the manager config. Enable local paths only for trusted selectors. HTTP uses direct requests through a shared client with environment proxies and idle connection retention disabled. It enforces a five-redirect limit, 5-second connect and 10-second read inactivity timeouts, and a 15-second source-open deadline. Public-only mode filters non-public IP literals and DNS results, and validates redirects. The HTTP queue holds four chunks of up to 16 KiB each, plus the current chunk and in-flight transport data. Media header and decode reads have byte and progress budgets. HTTP retries and expired-URL refresh are planned. Unsupported ranges and custom streams remain forward-only.
 
-## Songbird follow-up
+### Planned YouTube proxy routing
 
-Songbird 0.6.1 exposes `RawAdapter` for interleaved f32 and `AsyncAdapterStream` for byte streams. A PCM adapter should feed native mixer PCM at unity gain on Songbird's side so only its transport path encodes Opus. Songbird documents passthrough for supported Opus inputs such as DCA and compatible WebM when a single active track has unity volume and all packets are 20 ms. Prototype an input using a compatible demuxer/framing, and measure whether the driver sends those frames directly. Keep networking, encryption, and transport in Songbird. Its selected transitive dependencies and license obligations need review before integration. [Songbird input documentation](https://docs.rs/songbird/0.6.1/songbird/input/index.html)
+Configure the proxy on the YouTube source. An explicit HTTP(S) proxy URL takes precedence over environment proxy URLs. Otherwise, read `HTTPS_PROXY` or `HTTP_PROXY` for the request scheme, using `ALL_PROXY` as the fallback, and accept the lowercase forms. When no proxy is configured, make direct requests so a deployment on the Linux host can run without a proxy. If a proxy is configured, a missing route, a matching `NO_PROXY` exclusion, or a proxy failure must produce an error before any direct request. Use the same routing policy for metadata, stream resolution, and media downloads, including redirects, retries, and byte ranges.
+
+An operator may configure a private proxy endpoint. Validate the public media destination separately, continue to check every redirect, and keep origin TLS hostname verification. With a conventional HTTP CONNECT tunnel, the proxy resolves the origin hostname and the local client's DNS resolver may see only the proxy. Enforce public-address policy at the proxy's outbound connection or use a tunnel to a prevalidated destination address while preserving the origin's TLS identity. Require a supported design that can enforce this policy before enabling proxied YouTube playback. The direct HTTP source uses its existing local resolver and does not inherit these settings.
+
+Use a recording proxy to verify routing and failure behavior before testing against a live provider. Include metadata, resolver, initial media, redirect, retry, and range paths. Verify that stopping the proxy results in errors and zero direct origin requests, and that direct operation works with proxy settings unset.
+
+## Songbird PCM handoff
+
+The opt-in `ferrite-songbird` crate opens input through an existing manager and starts a player in 48 kHz stereo PCM mode with 20 ms frames. Preparing waits for the first PCM block to surface initial source or decode errors. A single-slot Tokio channel carries little-endian PCM to Songbird's synchronous `RawAdapter` on its blocking preparation and mixer workers. The reader holds one current block and the engine has its own bounded frame buffer. Dropping the reader closes the channel and cancels the FerritePlayer producer, including an in-flight frame wait. Songbird and its format reader also have their own read-ahead and mixer state.
+
+Songbird unpacks f32 PCM and, in stereo mixer mode, can use the 48 kHz samples without another sample-rate or channel conversion. The voice driver performs mixing and Opus encoding. FerritePlayer's standalone Opus feature shares Songbird's libopus binding. Source errors are available via FerritePlayer events. Track timing and controls after handoff come from Songbird. A source stall can delay a synchronous mixer read until the source can deliver samples or errors.
+
+## Songbird source Opus handoff
+
+With `ferrite-songbird/passthrough`, `prepare_audio` tries the encoded path for a local file at position zero and unity initial gain. FerritePlayer validates the complete Ogg stream through its final granule. It checks for stereo 20 ms packets, zero pre-skip, no end trim, and unity header gain. The snapshot is capped at 60 seconds, 1 MiB of encoded data, and 1,275 bytes per packet. It occupies one manager player slot until dropped. Local file policy, stream limits, worker limits, and cancellation apply during preparation. The snapshot owns its packets, so later file changes cannot affect it.
+
+The adapter exposes the original bytes to Songbird using DCA framing. Songbird can forward those packets directly if one track is playing at unity mixer gain. It decodes and mixes them when gain or another active track requires it. Listen to Songbird track events for consumption and completion on either path. For a nonzero start position, non-unity initial gain, streamed input, or an incompatible file, FerritePlayer prepares PCM. File duration is available for the encoded snapshot because preparation reads through EOS. Stevebot listening tests passed for the source Opus and PCM paths. Live mixer transitions and verification of the transmitted packets are pending. [Songbird input documentation](https://docs.rs/songbird/latest/songbird/input/index.html)

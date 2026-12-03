@@ -144,7 +144,7 @@ fn flac_read(error: io::Error) -> Error {
     Error::Decode(format!("FLAC metadata: {error}"))
 }
 
-fn vorbis_text(data: &[u8]) -> Option<TrackTags> {
+pub(crate) fn vorbis_text(data: &[u8]) -> Option<TrackTags> {
     fn integer(data: &mut &[u8]) -> Option<usize> {
         let (bytes, rest) = data.split_first_chunk::<4>()?;
         *data = rest;

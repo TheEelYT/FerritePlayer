@@ -50,6 +50,8 @@ jobs:
       - run: cargo +1.89.0 test -p ferrite-player --no-default-features --locked
       - run: cargo +1.89.0 test -p ferrite-player --no-default-features --features opus --locked
       - run: cargo +1.89.0 check --workspace --no-default-features --locked
+      - run: cargo +1.89.0 test -p ferrite-songbird --no-default-features --features driver --locked
+      - run: cargo +1.89.0 test -p ferrite-songbird --no-default-features --features passthrough --locked
       - run: cargo +1.89.0 check --workspace --all-features --locked
 
   licenses:

@@ -10,7 +10,7 @@ Work on `dev`. Run automated checks, update [TESTING.md](TESTING.md), and includ
 | Linux | Stable Rust and a C toolchain. On Ubuntu install `pkg-config libasound2-dev libssl-dev` for the default workspace. |
 | macOS | Stable Rust and Xcode Command Line Tools. The CLI's Core Audio backend targets macOS 14.2 and later. |
 
-All targets need CMake on PATH for the optional `opus` feature. With Visual Studio Community 2026, use its Developer PowerShell or add its bundled CMake for the current shell.
+All targets need CMake on PATH for the optional core `opus` feature and the `ferrite-songbird/driver` feature. With Visual Studio Community 2026, use its Developer PowerShell or add its bundled CMake for the current shell.
 
 ```powershell
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -19,7 +19,7 @@ if ($cmake) { $env:Path = (Split-Path $cmake) + ';' + $env:Path }
 cmake --version
 ```
 
-`device` is a default CLI feature and can be disabled for headless use. `http` uses the platform TLS backend. `opus` builds the bundled libopus implementation. See [dependency details](docs/dependencies.md) for the rationale and notices.
+`device` is a default CLI feature and can be disabled for headless use. `http` uses the platform TLS backend. `opus` builds the bundled libopus implementation for Ogg Opus input and raw Opus output. See [dependency details](docs/dependencies.md) for the rationale and notices.
 
 ## Verify a change
 
@@ -30,6 +30,8 @@ cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 cargo test -p ferrite-player --no-default-features --locked
 cargo test -p ferrite-player --no-default-features --features opus --locked
+cargo test -p ferrite-songbird --no-default-features --features driver --locked
+cargo test -p ferrite-songbird --no-default-features --features passthrough --locked
 cargo check --workspace --no-default-features --locked
 cargo build --workspace --release --locked
 cargo doc --workspace --all-features --no-deps --locked

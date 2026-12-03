@@ -116,6 +116,41 @@ struct Opened {
     slot: OwnedSemaphorePermit,
 }
 
+/// Original 48 kHz stereo Opus packets from a validated local source.
+///
+/// Each packet represents exactly 20 ms. The snapshot holds one player slot
+/// until it is dropped. Use the output adapter to pace playback and track
+/// consumption.
+#[cfg(feature = "opus")]
+pub struct StereoOpusTrack {
+    metadata: TrackMetadata,
+    packets: std::vec::IntoIter<Vec<u8>>,
+    _slot: OwnedSemaphorePermit,
+}
+
+#[cfg(feature = "opus")]
+impl StereoOpusTrack {
+    pub fn metadata(&self) -> &TrackMetadata {
+        &self.metadata
+    }
+}
+
+#[cfg(feature = "opus")]
+impl Iterator for StereoOpusTrack {
+    type Item = Vec<u8>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.packets.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.packets.size_hint()
+    }
+}
+
+#[cfg(feature = "opus")]
+impl ExactSizeIterator for StereoOpusTrack {}
+
 impl AudioPlayerManager {
     pub fn new(config: ManagerConfig) -> Result<Self> {
         if [
@@ -148,12 +183,7 @@ impl AudioPlayerManager {
 
     pub fn create_player(&self, config: PlayerConfig) -> Result<Player> {
         let frame_samples = config.frame_samples()?;
-        let slot = self
-            .0
-            .players
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Error::Capacity("player"))?;
+        let slot = self.player_slot()?;
         Ok(Player {
             manager: self.clone(),
             config,
@@ -165,6 +195,51 @@ impl AudioPlayerManager {
             paused: false,
             _slot: slot,
         })
+    }
+
+    fn player_slot(&self) -> Result<OwnedSemaphorePermit> {
+        self.0
+            .players
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Error::Capacity("player"))
+    }
+
+    /// Prepare a bounded, immutable snapshot for compatible Opus passthrough.
+    ///
+    /// Returns `None` for other inputs and streams that require PCM processing.
+    /// Eligible files are stereo Ogg Opus, with 20 ms stereo packets, unity
+    /// source gain, zero pre-skip, and no final trim. The snapshot is capped at
+    /// 60 seconds and 1 MiB of audio packets. Local file policy and the
+    /// manager's player, open-stream, and worker limits apply.
+    #[cfg(feature = "opus")]
+    pub async fn prepare_stereo_opus(&self, input: &Input) -> Result<Option<StereoOpusTrack>> {
+        if !matches!(input, Input::File(_)) {
+            return Ok(None);
+        }
+        let slot = self.player_slot()?;
+        let cancel = CancellationToken::new();
+        let _cancel_on_drop = cancel.clone().drop_guard();
+        let opened = self.open(input, &cancel).await?;
+        self.0
+            .run(&cancel, move || {
+                let Opened {
+                    mut decoder,
+                    slot: _stream_slot,
+                    ..
+                } = opened;
+                let Some(packets) = decoder.collect_stereo_opus_packets()? else {
+                    return Ok(None);
+                };
+                let mut metadata = decoder.metadata;
+                metadata.duration = Some(Duration::from_millis(packets.len() as u64 * 20));
+                Ok(Some(StereoOpusTrack {
+                    metadata,
+                    packets: packets.into_iter(),
+                    _slot: slot,
+                }))
+            })
+            .await
     }
 
     /// Read technical metadata and close the stream. Playing the input opens a fresh stream.

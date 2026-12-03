@@ -27,3 +27,15 @@ ffmpeg -f lavfi -i 'aevalsrc=0.16*sin(2*PI*440*t)|0.12*sin(2*PI*660*t):s=44100:d
 ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=16000:duration=0.3' -map_metadata -1 -c:a libmp3lame -b:a 32k -write_xing 0 -id3v2_version 0 mp3-cbr-16k.mp3
 ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=8000:duration=0.3' -map_metadata -1 -c:a libmp3lame -b:a 16k -write_xing 0 -id3v2_version 0 mp3-cbr-8k.mp3
 ```
+
+## Ogg Opus fixture
+
+`stereo.opus` contains 1.375 seconds of generated 440 Hz left and 660 Hz right tones, with short fades and a title tag. The 48 kHz fixture exercises encoder pre-skip, the final granule trim, and multiple Ogg pages. It is distributed under the project license. Regenerate it with FFmpeg and libopus from this folder.
+
+```sh
+ffmpeg -f lavfi -i 'aevalsrc=0.22*sin(2*PI*440*t)|0.13*sin(2*PI*660*t):s=48000:d=1.375' -af 'afade=t=in:d=0.01,afade=t=out:st=1.365:d=0.01' -map_metadata -1 -metadata 'title=FerritePlayer generated stereo Opus' -c:a libopus -b:a 80k -frame_duration 20 -page_duration 200000 stereo.opus
+```
+
+### Packet-preserving passthrough fixture
+
+`stereo-passthrough.opus` repackages the 70 original packets from `stereo.opus` at their full 20 ms lengths. An Ogg packet repack sets OpusHead pre-skip to zero, retains OpusTags, and sets audio page granules to 960 times the cumulative completed packet count. It preserves the packet bytes and their page boundaries. It plays for 1.400 seconds including the encoder delay and padding in the source packets.
