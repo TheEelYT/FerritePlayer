@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (release candidate)
+## 0.2.0
 
 - Added the optional `ferrite-songbird` PCM adapter with bounded handoff, startup offsets, and independent track events.
 - Unified optional FerritePlayer and Songbird Opus encoding on the same bundled libopus binding.

@@ -15,7 +15,7 @@ FerritePlayer is an independent Apache-2.0 Rust audio library and CLI for deskto
 - Keep the Songbird integration in the opt-in adapter crate. Feed stereo mixer PCM at 48 kHz, preserve bounded handoff and cancellation, and leave Discord transport and encryption to Songbird. Keep a single libopus binding when core Opus and the adapter are both enabled. Validate a bounded snapshot through the final granule before handing original packets to Songbird. Keep PCM for sources that require timing or gain processing.
 - Avoid unsafe Rust in FerritePlayer. Discuss mandatory copyleft additions with the owner first, retain third-party notices, and audit transitives. MPL-2.0 is limited to named dependency exceptions for the opt-in Songbird driver. Keep RustyPipe and the Songbird graph out of the core library. See [docs/dependencies.md](docs/dependencies.md).
 
-- For the planned YouTube source, apply one operator-configured proxy policy to metadata, stream resolution, and media requests, including redirects, retries, and ranges. Support an explicit source option and the standard proxy environment variables. Reject bypass conflicts and proxy failures without retrying direct. Preserve destination and TLS validation at the point of connection. Use the acceptance checks in [ROADMAP.md](ROADMAP.md#youtube-proxy-support).
+- Use one operator-configured HTTP(S) proxy policy for every web source before testing YouTube. Apply it to metadata, resolution, downloads, redirects, retries, and ranges. Preserve destination checks and TLS verification, and fail if the selected route is unavailable. See [ROADMAP.md](ROADMAP.md#v030--online-sources).
 
 ## Workflow and verification
 

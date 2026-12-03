@@ -31,20 +31,14 @@
 - [x] Hand verified 20 ms local stereo Ogg Opus packets to Songbird and use FerritePlayer PCM when source timing, gain, or start offsets require it.
 - [x] Verify live Discord playback with source Opus, normally trimmed PCM, and half-gain PCM using Stevebot.
 - Keep direct packet capture, live mixer changes, and multi-player lifecycle checks as follow-up integration coverage.
-- [x] Prepare a local 0.2.0 release candidate from the verified stereo PCM and source Opus paths.
-- Obtain explicit approval before publishing 0.2.0.
+- [x] Verify the 0.2.0 release candidate on hosted Windows, Linux, and macOS.
+- [x] Obtain explicit approval for the 0.2.0 release.
 
 ## v0.3.0 · Online sources
 
-- Evaluate eligible native YouTube, YouTube Music, and SoundCloud sources and add search, playlists, and bounded metadata handling.
+- Implement and verify shared HTTP(S) proxy routing first. Apply it to every web source, including metadata, resolution, downloads, redirects, retries, and ranges. Support explicit settings and standard proxy environment variables. Keep origin and TLS validation and fail if a required proxy route is unavailable.
+- Begin YouTube testing after proxy verification. Evaluate eligible native YouTube, YouTube Music, and SoundCloud sources and add search, playlists, and bounded metadata handling.
 - Improve HTTP retry and URL recovery. Evaluate internet radio/ICY, HLS, Bandcamp, and service metadata matching for Spotify, Apple Music, and Deezer.
-
-### YouTube proxy support
-
-- Accept an optional HTTP or HTTPS proxy URL through FerritePlayer's YouTube source configuration and through the standard HTTP proxy environment variables. Give an explicit setting precedence. Support the scheme-specific HTTP_PROXY and HTTPS_PROXY variables and their lowercase forms, with ALL_PROXY as the shared fallback. An unconfigured source supports direct operation on Linux.
-- Apply the selected proxy policy to metadata requests, stream resolution, media downloads, and any redirects, retries, or range requests. Invalid proxy configuration, connection failures, and proxy authentication failures must produce clear errors. A conflicting NO_PROXY rule must surface explicitly when it would send any part of a proxied YouTube request direct.
-- Keep proxy endpoints operator-controlled. A private address is valid for a configured proxy endpoint while media destinations and redirect targets still follow the public-network policy. Preserve HTTPS certificate checks, redirect restrictions, and address validation where the destination is resolved and connected. A local DNS check alone cannot validate an address chosen by the proxy.
-- Verify both configuration methods with a recording proxy and confirm that all stages use it. Repeat with the proxy unavailable and verify that the source returns an error with no direct origin traffic. Exercise blocked destinations and redirects through the proxy, and verify normal Linux operation with proxy settings unset. Keep proxy addresses, credentials, and signed media URLs out of committed examples and logs.
 
 ## v0.4.0 · Advanced processing
 

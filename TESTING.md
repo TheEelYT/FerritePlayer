@@ -413,4 +413,8 @@ Enable the adapter's `passthrough` feature in the test bot and use [`prepare_aud
 
 Windows passed 39 default and 57 all-feature workspace tests, including doctests. The driver-only and passthrough feature suites, standalone core Opus tests, formatting, Clippy, rustdoc, and the all-feature release build passed. Debian x86-64 with Rust 1.89 passed the passthrough adapter tests, core Opus tests, and all-feature workspace check. Workflow linting and the dependency license audit passed.
 
-The Windows release CLI decoded 1.400 seconds from the packet-preserving fixture and 1.375 seconds from the normally trimmed fixture. Songbird's input reader returned 70 byte-identical packets with 20 ms timestamps. The live playback checks above cover the prepared audio paths. Direct inspection of Discord packets, live mixer transitions, and macOS verification are pending.
+The Windows release CLI decoded 1.400 seconds from the packet-preserving fixture and 1.375 seconds from the normally trimmed fixture. Songbird's input reader returned 70 byte-identical packets with 20 ms timestamps. The live playback checks above cover the prepared audio paths. Direct inspection of Discord packets and live mixer transitions remain follow-up coverage.
+
+### 0.2.0 release candidate
+
+All five hosted jobs passed for candidate commit `c9a9e39`. The run covered Windows, Linux, macOS, Rust 1.89 feature combinations, and dependency licensing. [Rust CI run](https://github.com/TheEelYT/FerritePlayer/actions/runs/47037623444)
