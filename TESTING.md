@@ -418,3 +418,5 @@ The Windows release CLI decoded 1.400 seconds from the packet-preserving fixture
 ### 0.2.0 release candidate
 
 All five hosted jobs passed for candidate commit `c9a9e39`. The run covered Windows, Linux, macOS, Rust 1.89 feature combinations, and dependency licensing. [Rust CI run](https://github.com/TheEelYT/FerritePlayer/actions/runs/47037623444)
+
+Release packaging detected that pin-project-lite 0.2.18 had been yanked. The release lockfile uses 0.2.19. [Upstream patch notes](https://github.com/taiki-e/pin-project-lite/releases/tag/v0.2.19)
