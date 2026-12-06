@@ -5,7 +5,7 @@ use crate::{Error, Result, TrackTags};
 pub(crate) const MAX_TAG_BLOCK: usize = 64 * 1024;
 const MAX_TAG_CHARS: usize = 256;
 
-fn display_text(value: &str) -> Option<String> {
+pub(crate) fn display_text(value: &str) -> Option<String> {
     let clean: String = value
         .trim()
         .chars()

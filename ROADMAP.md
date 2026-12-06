@@ -31,14 +31,31 @@
 - [x] Hand verified 20 ms local stereo Ogg Opus packets to Songbird and use FerritePlayer PCM when source timing, gain, or start offsets require it.
 - [x] Verify live Discord playback with source Opus, normally trimmed PCM, and half-gain PCM using Stevebot.
 - Keep direct packet capture, live mixer changes, and multi-player lifecycle checks as follow-up integration coverage.
-- [x] Verify the 0.2.0 release candidate on hosted Windows, Linux, and macOS.
-- [x] Obtain explicit approval for the 0.2.0 release.
+- [x] Prepare the 0.2.0 release candidate from the verified stereo PCM and source Opus paths and pass hosted Windows, Linux, and macOS CI.
+- [x] Publish the approved v0.2.0 release.
 
 ## v0.3.0 · Online sources
 
-- Implement and verify shared HTTP(S) proxy routing first. Apply it to every web source, including metadata, resolution, downloads, redirects, retries, and ranges. Support explicit settings and standard proxy environment variables. Keep origin and TLS validation and fail if a required proxy route is unavailable.
-- Begin YouTube testing after proxy verification. Evaluate eligible native YouTube, YouTube Music, and SoundCloud sources and add search, playlists, and bounded metadata handling.
-- Improve HTTP retry and URL recovery. Evaluate internet radio/ICY, HLS, Bandcamp, and service metadata matching for Spotify, Apple Music, and Deezer.
+### 1. Shared HTTP(S) proxy support
+
+- [x] Use one shared web transport and an operator-controlled HTTP(S) proxy policy for every web source. This includes direct URLs and future metadata, stream resolution, downloads, redirects, retries, playlists, and range requests.
+- [x] Accept an explicit proxy URL and standard HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, and NO_PROXY environment variables and their lowercase forms. Give explicit proxy URLs precedence over environment proxy URLs. When proxy routing is enabled, fail on route gaps, matching exclusions, authentication failures, and unavailable proxies without retrying the origin directly.
+- [x] Permit operator-selected private proxy endpoints while enforcing the existing public origin policy and redirect checks. Pin CONNECT to a validated origin address and retain TLS hostname and certificate validation. Keep proxy addresses, credentials, and signed media URLs out of committed examples and logs.
+- [x] Verify the shared transport with a recording proxy and test the operator's forward proxy with a direct HTTPS fixture. Verify direct playback with proxy settings unset.
+
+### 2. Online source integrations
+
+- Begin YouTube testing after shared proxy routing passes verification. Use the shared transport throughout every web source, including metadata and media requests.
+- [x] Decode WebM/Matroska Opus with the existing libopus decoder. Verify generated mono and stereo fixtures locally and over HTTP, including audio in a video container, timing, and truncated input.
+- [x] Decode fast-start MP4/M4A and self-contained fragmented MP4 with AAC-LC. Verify local and streamed playback with generated fixtures and audit the dependency licenses.
+- [x] Verify WebM selection and AAC fallback through the separate FerriteYTSource project with generated proxy fixtures.
+- Verify both formats through FerriteYTSource using live authorized media URLs.
+- Add accurate AAC edit-list timing and evaluate seekable MP4 files with metadata at the end.
+- Evaluate eligible SoundCloud sources and add search, playlists, and bounded metadata handling.
+- [x] Support direct HTTP(S) internet radio with ICY metadata stripping and station names.
+- [x] Add per-playback HTTP transfer budgets across seeks and shared managed HTTP access for registered sources.
+- Add live ICY song titles and evaluate station playlist formats alongside HLS.
+- Improve HTTP retry and URL recovery. Evaluate Bandcamp and service metadata matching for Spotify, Apple Music, and Deezer.
 
 ## v0.4.0 · Advanced processing
 

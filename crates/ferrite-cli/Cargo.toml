@@ -13,6 +13,8 @@ default = ["device", "http"]
 device = ["dep:cpal", "dep:rtrb"]
 http = ["ferrite-player/http"]
 opus = ["ferrite-player/opus"]
+webm = ["opus", "ferrite-player/webm"]
+aac = ["ferrite-player/aac"]
 
 [dependencies]
 cpal = { version = "0.18.2", optional = true }

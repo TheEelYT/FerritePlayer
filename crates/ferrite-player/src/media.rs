@@ -19,6 +19,10 @@ use crate::{
 use crate::mp3::{self, Mp3Reader};
 #[cfg(feature = "opus")]
 use crate::ogg_opus::{self, OpusReader};
+#[cfg(feature = "aac")]
+use crate::packet_audio::Mp4AacReader;
+#[cfg(feature = "webm")]
+use crate::packet_audio::WebmOpusReader;
 
 const READ_BUDGET: usize = 2 * 1024 * 1024;
 const MAX_READ_TIME: Duration = Duration::from_secs(15);
@@ -73,7 +77,7 @@ impl Seek for GuardedReader {
 
 struct MediaReader {
     stream: BufReader<GuardedReader>,
-    prefix: Cursor<[u8; 4]>,
+    prefix: Cursor<[u8; 8]>,
 }
 
 impl Read for MediaReader {
@@ -88,7 +92,7 @@ impl Read for MediaReader {
 
 impl Seek for MediaReader {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        // The buffered reader has already consumed the four detection bytes.
+        // The buffered reader has already consumed the eight detection bytes.
         let prefix_len = self.prefix.get_ref().len() as u64;
         let position = match position {
             SeekFrom::Current(offset) => {
@@ -113,9 +117,15 @@ enum Reader {
     Mp3(Box<Mp3Reader<MediaReader>>),
     #[cfg(feature = "opus")]
     Opus(Box<OpusReader<MediaReader>>),
+    #[cfg(feature = "webm")]
+    Webm(Box<WebmOpusReader<MediaReader>>),
+    #[cfg(feature = "aac")]
+    Mp4(Box<Mp4AacReader<MediaReader>>),
 }
 
 pub(crate) struct Decoder {
+    #[cfg(feature = "http")]
+    pub(crate) http_budget: crate::http::TransferBudget,
     reader: Reader,
     budget: Arc<AtomicUsize>,
     pub(crate) metadata: TrackMetadata,
@@ -137,6 +147,17 @@ pub(crate) fn validate_format(format: AudioFormat) -> Result<()> {
 
 impl Decoder {
     pub(crate) fn open(stream: MediaStream, cancel: CancellationToken) -> Result<Self> {
+        #[cfg(feature = "http")]
+        let http_budget = stream.http_budget.clone();
+        let result = Self::read_headers(stream, cancel);
+        #[cfg(feature = "http")]
+        let result = result.map_err(|error| http_budget.classify(error));
+        result
+    }
+
+    fn read_headers(stream: MediaStream, cancel: CancellationToken) -> Result<Self> {
+        #[cfg(feature = "http")]
+        let (http_budget, station) = (stream.http_budget.clone(), stream.station.clone());
         let budget = Arc::new(AtomicUsize::new(READ_BUDGET));
         let mut stream = BufReader::new(GuardedReader {
             stream,
@@ -144,11 +165,13 @@ impl Decoder {
             cancel,
             started: Instant::now(),
         });
-        let mut magic = [0; 4];
-        stream.read_exact(&mut magic)?;
+        let mut prefix = [0; 8];
+        stream.read_exact(&mut prefix)?;
+        let magic = [prefix[0], prefix[1], prefix[2], prefix[3]];
+        let mp4 = &prefix[4..] == b"ftyp";
         let reader = MediaReader {
             stream,
-            prefix: Cursor::new(magic),
+            prefix: Cursor::new(prefix),
         };
         let (reader, container, rate, channels, bits, expected, tags) = match &magic {
             b"RIFF" => {
@@ -207,6 +230,44 @@ impl Decoder {
                     "Ogg Opus requires the opus feature",
                 ));
             }
+            #[cfg(feature = "webm")]
+            b"\x1a\x45\xdf\xa3" => {
+                let (webm, channels) = WebmOpusReader::open(reader)?;
+                (
+                    Reader::Webm(Box::new(webm)),
+                    Container::WebmOpus,
+                    ogg_opus::SAMPLE_RATE,
+                    channels,
+                    32,
+                    None,
+                    TrackTags::default(),
+                )
+            }
+            #[cfg(not(feature = "webm"))]
+            b"\x1a\x45\xdf\xa3" => {
+                return Err(Error::UnsupportedStream(
+                    "WebM Opus requires the webm feature",
+                ));
+            }
+            #[cfg(feature = "aac")]
+            _ if mp4 => {
+                let (mp4, format) = Mp4AacReader::open(reader)?;
+                (
+                    Reader::Mp4(Box::new(mp4)),
+                    Container::Mp4Aac,
+                    format.sample_rate,
+                    format.channels,
+                    32,
+                    None,
+                    TrackTags::default(),
+                )
+            }
+            #[cfg(not(feature = "aac"))]
+            _ if mp4 => {
+                return Err(Error::UnsupportedStream(
+                    "MP4 AAC-LC requires the aac feature",
+                ));
+            }
             _ if mp3::matches_magic(&magic) => {
                 let mut mp3 = Box::new(Mp3Reader::open(reader)?);
                 let tags = mp3.take_tags();
@@ -231,7 +292,11 @@ impl Decoder {
         if !(1..=32).contains(&bits) {
             return Err(Error::UnsupportedStream("invalid audio bit depth"));
         }
+        #[cfg(feature = "http")]
+        let tags = TrackTags { station, ..tags };
         Ok(Self {
+            #[cfg(feature = "http")]
+            http_budget,
             reader,
             budget,
             metadata: TrackMetadata {
@@ -285,7 +350,10 @@ impl Decoder {
         if sample_frame > u64::from(wav.duration()) {
             return Err(Error::SeekOutOfRange);
         }
-        wav.seek(sample_frame as u32)?;
+        let result = wav.seek(sample_frame as u32).map_err(Error::from);
+        #[cfg(feature = "http")]
+        let result = result.map_err(|error| self.http_budget.classify(error));
+        result?;
         self.processed = sample_frame;
         Ok(())
     }
@@ -301,6 +369,13 @@ impl Decoder {
 
     /// Append up to the requested number of interleaved sample frames.
     pub(crate) fn read(&mut self, frames: usize, output: &mut Vec<f32>) -> Result<()> {
+        let result = self.read_frames(frames, output);
+        #[cfg(feature = "http")]
+        let result = result.map_err(|error| self.http_budget.classify(error));
+        result
+    }
+
+    fn read_frames(&mut self, frames: usize, output: &mut Vec<f32>) -> Result<()> {
         let channels = usize::from(self.metadata.channels);
         let before = output.len();
         self.budget.store(READ_BUDGET, Ordering::Relaxed);
@@ -324,6 +399,10 @@ impl Decoder {
             Reader::Mp3(mp3) => mp3.read(frames, output)?,
             #[cfg(feature = "opus")]
             Reader::Opus(opus) => opus.read(frames, output)?,
+            #[cfg(feature = "webm")]
+            Reader::Webm(webm) => webm.read(frames, output)?,
+            #[cfg(feature = "aac")]
+            Reader::Mp4(mp4) => mp4.read(frames, output)?,
             Reader::Flac(flac) => {
                 let mut remaining = frames as u32;
                 while remaining != 0 {
@@ -372,7 +451,7 @@ impl Decoder {
     }
 }
 
-fn decode_error(error: impl std::fmt::Display) -> Error {
+pub(crate) fn decode_error(error: impl std::fmt::Display) -> Error {
     Error::Decode(error.to_string())
 }
 
@@ -397,10 +476,16 @@ mod tests {
             writer.write_sample(sample).unwrap();
         }
         writer.finalize().unwrap();
-        let corpus: [&[u8]; 3] = [
+        let corpus: &[&[u8]] = &[
             &wave,
             include_bytes!("../tests/fixtures/tone.flac"),
             include_bytes!("../tests/fixtures/mp3-cbr-16k.mp3"),
+            #[cfg(feature = "webm")]
+            include_bytes!("../tests/fixtures/stereo-video.webm"),
+            #[cfg(feature = "aac")]
+            include_bytes!("../tests/fixtures/stereo.m4a"),
+            #[cfg(feature = "aac")]
+            include_bytes!("../tests/fixtures/mono-fragmented.mp4"),
         ];
         let mut state = 0xbfa2_1971_u32;
         let mut random = || {

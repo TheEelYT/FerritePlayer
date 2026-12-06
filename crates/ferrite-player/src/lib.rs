@@ -32,10 +32,14 @@
 mod dsp;
 #[cfg(feature = "http")]
 mod http;
+#[cfg(feature = "http")]
+pub use http::WebProxy;
 mod media;
 mod mp3;
 #[cfg(feature = "opus")]
 mod ogg_opus;
+#[cfg(any(feature = "webm", feature = "aac"))]
+mod packet_audio;
 mod player;
 mod source;
 mod tags;
@@ -66,6 +70,8 @@ pub enum Error {
     UnsupportedSource,
     #[error("local file access is disabled or the input is not a regular file")]
     LocalFileDenied,
+    #[error("HTTP media exceeded its {limit}-byte transfer limit")]
+    HttpByteLimit { limit: u64 },
     #[error("source failed: {0}")]
     Source(String),
     #[error("input format is not supported by this build")]
@@ -102,6 +108,10 @@ pub enum Container {
     Flac,
     Mp3,
     OggOpus,
+    /// Opus audio in a WebM or Matroska container.
+    WebmOpus,
+    /// AAC-LC audio in an ISO MP4 container.
+    Mp4Aac,
 }
 
 /// Displayable text tags. Each value is limited to 256 Unicode characters.
@@ -111,6 +121,8 @@ pub struct TrackTags {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    /// The station name supplied by an HTTP radio server, when present.
+    pub station: Option<String>,
 }
 
 /// Metadata available after reading the stream header.
@@ -120,7 +132,7 @@ pub struct TrackMetadata {
     pub container: Container,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Source bit depth for WAV and FLAC, or decoded f32 precision for MP3 and Opus.
+    /// Source bit depth for WAV and FLAC, or decoded f32 precision for lossy formats.
     pub bits_per_sample: u16,
     pub duration: Option<Duration>,
     pub tags: TrackTags,

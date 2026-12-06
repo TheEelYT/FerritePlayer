@@ -420,3 +420,144 @@ The Windows release CLI decoded 1.400 seconds from the packet-preserving fixture
 All five hosted jobs passed for candidate commit `c9a9e39`. The run covered Windows, Linux, macOS, Rust 1.89 feature combinations, and dependency licensing. [Rust CI run](https://github.com/TheEelYT/FerritePlayer/actions/runs/47037623444)
 
 Release packaging detected that pin-project-lite 0.2.18 had been yanked. The release lockfile uses 0.2.19. [Upstream patch notes](https://github.com/taiki-e/pin-project-lite/releases/tag/v0.2.19)
+
+## 0.3.0 Shared web proxy
+
+### Windows forward proxy and fail-closed routing
+
+Use a direct public HTTPS WAV, FLAC, or MP3 URL and your operator-configured proxy. Run in a fresh PowerShell session so the temporary environment values apply only there.
+
+```powershell
+$audio = '<public HTTPS audio URL>'
+$proxy = '<HTTP or HTTPS proxy URL>'
+cargo run -p ferrite-cli --release --locked -- benchmark --web-proxy $proxy $audio
+$env:HTTPS_PROXY = $proxy
+cargo run -p ferrite-cli --release --locked -- benchmark $audio
+Remove-Item Env:HTTPS_PROXY
+cargo run -p ferrite-cli --release --locked -- benchmark --web-proxy 'http://127.0.0.1:1' $audio
+```
+
+**Expected** The two configured routes decode the same audio and show a CONNECT to the public origin's validated address in the proxy log. The last command reports a connection failure. Use a known closed local port if port 1 is in use. A matching NO_PROXY rule should return a routing error. A plain HTTP origin needs the forward proxy to allow CONNECT on port 80.
+
+**Result** Pass
+
+**Observations** ______
+
+### Direct operation on MX Linux
+
+Use the FerritePlayer 0.3.0 source snapshot. Extract it to a fresh directory on MX Linux. The released v0.2.0 tag predates the shared proxy code.
+
+1. Check that `rustc --version` reports Rust 1.89 or newer and that `cargo --version` succeeds. Install or update Rust if needed. Install the headless HTTP build dependencies.
+
+   ```sh
+   sudo apt update
+   sudo apt install build-essential pkg-config libssl-dev ca-certificates
+   ```
+
+2. Open a terminal in the extracted FerritePlayer directory, next to `Cargo.toml`. Run the headless HTTP benchmark with proxy variables removed for this command only. Tinyproxy can keep running.
+
+   ```sh
+   audio='https://raw.githubusercontent.com/scipy/scipy/b4ddfe72f9f31e4b52077f4de52b1543ffa9fb7d/scipy/io/tests/data/test-44100Hz-2ch-32bit-float-le.wav'
+   env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u NO_PROXY \
+       -u http_proxy -u https_proxy -u all_proxy -u no_proxy \
+       cargo run -p ferrite-cli --no-default-features --features http --release --locked -- benchmark "$audio"
+   ```
+
+**Expected** The fixture is recognized as 44,100 Hz, stereo, and 32-bit WAV. The summary reports `1 output frames, 3840 bytes, 0.010 s of audio`. Timings can vary. If you used a different URL for the Windows proxy check, substitute it and compare the decoded duration and byte count. The benchmark decodes headlessly, so success is reported in the terminal.
+
+**Result** Pass (owner-verified on MX Linux)
+
+**Observations** With the proxy variables unset for the command, the CLI decoded the public HTTPS fixture as 44,100 Hz stereo, 32-bit WAV, and reported one output frame, 3,840 bytes, and 0.010 seconds of audio. The run opened in 0.254 seconds and finished in 0.255 seconds.
+
+### Automated and transport verification
+
+Windows passed 45 default and 63 all-feature workspace tests, including doctests. The no-default library tests, formatting, Clippy, all-feature release build, documentation, and license audit passed. Debian x86-64 with Rust 1.89 passed the all-feature core tests and workspace check.
+
+The Windows CLI decoded the same [generated public WAV fixture](https://github.com/scipy/scipy/blob/b4ddfe72f9f31e4b52077f4de52b1543ffa9fb7d/scipy/io/tests/data/test-44100Hz-2ch-32bit-float-le.wav) through the configured Tinyproxy with both the explicit option and HTTPS_PROXY. A matching NO_PROXY rule returned a routing error, and a closed proxy returned a tunnel timeout. The recording-proxy tests also verified redirects, byte ranges, address pinning, credential isolation, and zero direct-origin traffic on proxy failure. The Debian container decoded the same WAV with every proxy environment variable unset. The live test used an HTTP forward proxy to tunnel HTTPS; successful TLS to an HTTPS proxy endpoint remains unverified.
+
+## 0.3.0 Internet radio and HTTP limits
+
+### Listen to the local ICY fixture
+
+From the checkout, start the existing fixture server in a PowerShell window.
+
+```powershell
+.\tools\serve-http-fixture.ps1 -Icy -Fixture crates/ferrite-player/tests/fixtures/mp3-vbr.mp3
+```
+
+In a separate PowerShell window, run the following with the loopback server. If the shell has proxy settings, remove them for this test session so it can make a local direct request.
+
+```powershell
+$audio = 'http://127.0.0.1:8765/radio.mp3'
+cargo run -p ferrite-cli --release --locked -- play --allow-private-http $audio
+cargo run -p ferrite-cli --release --locked -- benchmark --allow-private-http --max-http-bytes 4500 $audio
+```
+
+**Expected** Both commands print `Station: Ferrite Fixture Radio`. The first plays two seconds of stereo MP3 and finishes normally. The second returns a 4,500-byte transfer-limit error and exits unsuccessfully. Stop the fixture server with Ctrl+C when done.
+
+**Result** Pass
+
+**Observations** ______
+
+### Automated and CLI verification
+
+Windows passed 50 default and 68 all-feature workspace tests, including doctests. The minimal library configuration, formatting, Clippy, all-feature release build, rustdoc, and license audit passed. Debian x86-64 with Rust 1.89 passed all-feature core tests and the all-feature workspace check.
+
+The Windows release CLI benchmarked the local ICY fixture. It printed the station name and decoded 100 PCM blocks, 768,000 bytes, and 2.000 seconds. The 4,500-byte limit returned the expected error. The revised CLI also decoded the public WAV through the configured Tinyproxy under a 10,000-byte cap and hit the expected error under a 64-byte cap. The owner reported that the local ICY listening check passed.
+
+## 0.3.0 WebM/Opus and MP4/AAC-LC
+
+### Listen to both formats on Windows
+
+Use the build environment in [CONTRIBUTING.md](CONTRIBUTING.md) with CMake on PATH for bundled libopus. From the FerritePlayer checkout, run the following in PowerShell.
+
+```powershell
+cargo build -p ferrite-cli --release --features webm,aac --locked
+$cli = '.\target\release\ferrite-cli.exe'
+$fixtures = '.\crates\ferrite-player\tests\fixtures'
+& $cli probe "$fixtures\stereo-video.webm"
+& $cli play "$fixtures\stereo-video.webm"
+& $cli probe "$fixtures\stereo.m4a"
+& $cli play "$fixtures\stereo.m4a"
+& $cli benchmark "$fixtures\mono-fragmented.mp4"
+```
+
+**Expected** The WebM probe reports `WebmOpus` at 48 kHz stereo and playback delivers about 1.375 seconds of tones. The M4A probe reports `Mp4Aac` at 44.1 kHz stereo and playback delivers about half a second of tones. In both stereo clips, the left tone is louder and has a lower pitch. The last command reports `Mp4Aac` at 48 kHz mono and about 0.52 seconds of decoded audio. All commands finish successfully.
+
+**Result** Pass
+
+**Observations** ______
+
+### Verify an authorized stream through FerriteYTSource
+
+Use FerriteYTSource with its `webm` and `aac` features and the sibling FerritePlayer checkout. Register the source, map an authorized WebM/Opus URL and an authorized MP4/AAC-LC URL in the source catalog, then use its player input for each. Use the configured proxy when required.
+
+**Expected** FerritePlayer reports the matching container, delivers PCM while the response streams, and ends normally. If a configured proxy fails, playback returns a routing error.
+
+**Result** ______
+
+**Observations** ______
+
+### Automated and CLI verification
+
+Windows passed 50 default and 72 all-feature workspace tests, including doctests. The standalone `webm` and `aac` test suites, strict Clippy, formatting, all-feature release build, and rustdoc passed. Debian x86-64 with Rust 1.89 passed the all-feature library tests and workspace check. Workflow linting and the all-feature license audit passed.
+
+All four generated fixtures delivered PCM before the local HTTP response finished. The Windows release CLI probed the stereo WebM and M4A fixtures and decoded 0.521 seconds from the fragmented mono AAC fixture. The automated tests also verify stereo channel separation, WebM delay and trimming, local seek, and errors on truncated inputs or oversized MP4 sample indexes.
+
+FerriteYTSource passed all 11 tests against the sibling checkout, including WebM preference and AAC fallback through its local test proxy. Windows device listening, live authorized-source listening, and macOS verification are pending.
+
+### AAC trailing-bits regression
+
+Use the same Windows CLI build with the AAC feature enabled. Run the command below from the repository root.
+
+```powershell
+.\target\release\ferrite-cli.exe benchmark .\crates\ferrite-player\tests\fixtures\stereo-mediafoundation.m4a
+```
+
+**Expected** The CLI reports stereo AAC-LC at 44.1 kHz and finishes with about 0.418 seconds of decoded audio.
+
+**Automated result** The previous decoder reproduced the trailing-bits error on synthetic stereo AAC from Windows Media Foundation in regular and fragmented MP4. The replacement passed local and HTTP regression tests for the checked-in fixture. The Windows all-feature workspace suite, Debian Rust 1.89 AAC-only suite, and dependency license audit passed. The Windows release CLI decoded all three Media Foundation regression files. A separate copy of the updated FerriteYTSource checkout passed its 15 all-feature tests against the replacement decoder.
+
+**Live AAC-only retest** Pass. FerriteYTSource reported that the previously failing stream decoded 28,771,194 interleaved PCM samples through Tinyproxy with only the AAC feature enabled. This was a headless decode.
+
+**Observations** ______

@@ -823,7 +823,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ferrite-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
  "ferrite-player",
@@ -834,24 +834,36 @@ dependencies = [
 
 [[package]]
 name = "ferrite-player"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
+ "bytes",
  "claxon",
  "hound",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "ipnet",
  "nanomp3",
+ "native-tls",
  "ogg",
  "opus2",
+ "percent-encoding",
  "reqwest 0.13.5",
  "rubato 5.1.0",
+ "rusty_aac",
+ "soundkit-audio-demux",
+ "soundkit-webm",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-native-tls",
  "tokio-util",
  "url",
 ]
 
 [[package]]
 name = "ferrite-songbird"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ferrite-player",
  "hound",
@@ -949,6 +961,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "frame-header"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cc04ce8cfeb0860bb501c30c1fd9d1c942a90e2244f5a98ab18d5a8d8b1b2c5"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -3126,6 +3147,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rusty_aac"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4acb2ed3ca485ac7d9e141756f5d9a010ab351635a99ab49980f9e411c5686ed"
+
+[[package]]
 name = "rusty_pool"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3574,6 +3601,47 @@ dependencies = [
  "typenum",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "soundkit"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a03c0827f92a2d33edc187db00de9d6a1f90c126446873bc7eee06fa5771c30f"
+dependencies = [
+ "byteorder",
+ "bytes",
+ "chacha20poly1305",
+ "crc32fast",
+ "frame-header",
+ "serde",
+]
+
+[[package]]
+name = "soundkit-audio-demux"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49fb1b6c99867bff1326fee4a48a37fe45ca750922e2e92db433c9cbf21970d4"
+dependencies = [
+ "soundkit-video",
+]
+
+[[package]]
+name = "soundkit-video"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e420501492c41379a84e35ff2e056e166e36fc3da9c17d44d1bfd205f043b6c"
+
+[[package]]
+name = "soundkit-webm"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a9ca9fa76c777686127910bbbcb867c0579c116b8c99596e250262e083346ff"
+dependencies = [
+ "frame-header",
+ "soundkit",
+ "soundkit-video",
+ "tracing",
 ]
 
 [[package]]

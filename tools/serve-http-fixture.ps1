@@ -1,23 +1,53 @@
 param(
     [string]$Fixture = 'target/http-test.wav',
     [ValidateRange(1024, 65535)]
-    [int]$Port = 8765
+    [int]$Port = 8765,
+    [switch]$Icy
 )
 
 $ErrorActionPreference = 'Stop'
 $file = Get-Item -LiteralPath $Fixture
 if ($file.PSIsContainer -or $file.Length -lt 44 -or $file.Length -gt 1MB) {
-    throw 'Use a generated WAV fixture between 44 bytes and 1 MiB.'
+    throw 'Use a generated WAV or MP3 fixture between 44 bytes and 1 MiB.'
 }
 $audio = [IO.File]::ReadAllBytes($file.FullName)
 $ascii = [Text.Encoding]::ASCII
-if ($ascii.GetString($audio, 0, 4) -cne 'RIFF' -or $ascii.GetString($audio, 8, 4) -cne 'WAVE') {
-    throw 'The fixture must be a RIFF WAV file.'
+$tag = $null
+$radio = $null
+$interval = 601
+if ($Icy) {
+    if ($file.Extension -ine '.mp3') { throw 'Use a generated MP3 fixture with -Icy.' }
+    $payload = [IO.MemoryStream]::new()
+    $metadata = [byte[]]::new(32)
+    $title = $ascii.GetBytes("StreamTitle='Generated tone';")
+    $title.CopyTo($metadata, 0)
+    for ($offset = 0; $offset -lt $audio.Length; $offset += $interval) {
+        $count = [Math]::Min($interval, $audio.Length - $offset)
+        $payload.Write($audio, $offset, $count)
+        if ($count -eq $interval) {
+            if ($offset -eq 0) {
+                $payload.WriteByte(2)
+                $payload.Write($metadata, 0, $metadata.Length)
+            } else {
+                $payload.WriteByte(0)
+            }
+        }
+    }
+    $radio = $payload.ToArray()
+    $payload.Dispose()
+} else {
+    if ($ascii.GetString($audio, 0, 4) -cne 'RIFF' -or $ascii.GetString($audio, 8, 4) -cne 'WAVE') {
+        throw 'The fixture must be a RIFF WAV file.'
+    }
+    $tag = '"' + (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash + '"'
 }
-$tag = '"' + (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash + '"'
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
 $listener.Start()
-Write-Output "Serving WAV at http://127.0.0.1:$Port/tone.wav and /stalled.wav. Press Ctrl+C to stop."
+if ($Icy) {
+    Write-Output "Serving ICY MP3 at http://127.0.0.1:$Port/radio.mp3. Press Ctrl+C to stop."
+} else {
+    Write-Output "Serving WAV at http://127.0.0.1:$Port/tone.wav and /stalled.wav. Press Ctrl+C to stop."
+}
 $crlf = [string][char]13 + [char]10
 
 try {
@@ -44,6 +74,15 @@ try {
                 }
             }
             $lines = $ascii.GetString($head, 0, $length) -split $crlf
+            if ($Icy) {
+                if ($lines[0] -match '^GET /radio\.mp3 HTTP/1\.[01]$') {
+                    $header = "HTTP/1.1 200 OK${crlf}Content-Type: audio/mpeg${crlf}Icy-Name: Ferrite Fixture Radio${crlf}Icy-MetaInt: $interval${crlf}Content-Length: $($radio.Length)${crlf}Connection: close$crlf$crlf"
+                    $bytes = $ascii.GetBytes($header)
+                    $stream.Write($bytes, 0, $bytes.Length)
+                    $stream.Write($radio, 0, $radio.Length)
+                }
+                continue
+            }
             if ($lines[0] -notmatch '^GET /(tone|stalled)\.wav HTTP/1\.[01]$') {
                 continue
             }

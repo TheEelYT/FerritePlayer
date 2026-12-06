@@ -49,6 +49,8 @@ jobs:
       - run: rustup toolchain install 1.89.0 --profile minimal
       - run: cargo +1.89.0 test -p ferrite-player --no-default-features --locked
       - run: cargo +1.89.0 test -p ferrite-player --no-default-features --features opus --locked
+      - run: cargo +1.89.0 test -p ferrite-player --no-default-features --features webm --locked
+      - run: cargo +1.89.0 test -p ferrite-player --no-default-features --features aac --locked
       - run: cargo +1.89.0 check --workspace --no-default-features --locked
       - run: cargo +1.89.0 test -p ferrite-songbird --no-default-features --features driver --locked
       - run: cargo +1.89.0 test -p ferrite-songbird --no-default-features --features passthrough --locked

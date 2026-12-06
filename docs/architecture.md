@@ -6,7 +6,7 @@
 
 ```text
 Explicit input → local, HTTP, or registered source → bounded reader
-  → header probe → WAV/FLAC/MP3/Ogg Opus decode → mono/stereo conversion → optional resampling
+  → header probe → WAV/FLAC/MP3/optional Opus and AAC-LC decode → mono/stereo conversion → optional resampling
   → gain and clipping → PCM or libopus → bounded frame queue → application output
 ```
 
@@ -38,7 +38,15 @@ Free-format MP3, trailing APE tags, embedded artwork, and recovery after corrupt
 
 With the `opus` feature, the engine decodes mono and stereo Ogg Opus mapping family 0 at 48 kHz. It validates each page's checksum, sequence, packet continuation, and granule position, and bounds packet assembly before calling the Ogg reader. OpusTags uses the shared Vorbis comment parser under a 64 KiB packet limit. The audio packet cap is 61,440 bytes, and the decoder reuses a PCM buffer for up to 120 ms. Audio is emitted with the header gain, pre-skip, and final granule trimming applied. Metadata is available after the headers. Duration is unknown at probe time because the reader starts playback without scanning the tail.
 
-A local seek reopens the source and decodes forward under the existing worker and cancellation limits. HTTP and custom streams use forward-only playback. The reader supports one logical stream at a time and stops at its end. Multiplexed streams, multichannel mappings, and WebM are outside this milestone. [Ogg Opus specification](https://www.rfc-editor.org/rfc/rfc7845)
+A local seek reopens the source and decodes forward under the existing worker and cancellation limits. HTTP and custom streams use forward-only playback. The reader supports one logical stream with mapping family 0 and stops at its end. [Ogg Opus specification](https://www.rfc-editor.org/rfc/rfc7845)
+
+## WebM Opus and MP4 AAC-LC input
+
+The optional `webm` feature uses SoundKit to demux the first Opus audio track from WebM/Matroska. FerritePlayer uses its existing libopus binding for mono/stereo PCM at 48 kHz. Playback applies OpusHead gain, codec delay, and signed block discard padding. Video tracks are skipped. The Ogg Opus packet passthrough path is still limited to eligible Ogg files.
+
+The optional `aac` feature uses SoundKit for forward-only demuxing and rusty_aac for AAC-LC decoding to f32 PCM. Fast-start MP4/M4A and self-contained fragmented MP4 are supported. The reader checks metadata size, nesting, and a cumulative 262,144-entry index budget before handing metadata to the demuxer. It trims short final packets when their durations use the sample clock. AAC edit-list timing and gapless trimming are pending.
+
+Both readers accept files, managed HTTP bodies, and registered-source streams. They report an unknown duration at probe time. Local seeking reopens and decodes forward. HTTP and custom inputs stream forward under the existing buffer, cancellation, and transfer limits.
 
 ## Output contracts
 
@@ -52,15 +60,23 @@ A single `next_frame` wait reaching 500 ms emits `Stalled`. The next delivered f
 
 ## Source limits
 
-Local paths require explicit authorization through the manager config. Enable local paths only for trusted selectors. HTTP uses direct requests through a shared client with environment proxies and idle connection retention disabled. It enforces a five-redirect limit, 5-second connect and 10-second read inactivity timeouts, and a 15-second source-open deadline. Public-only mode filters non-public IP literals and DNS results, and validates redirects. The HTTP queue holds four chunks of up to 16 KiB each, plus the current chunk and in-flight transport data. Media header and decode reads have byte and progress budgets. HTTP retries and expired-URL refresh are planned. Unsupported ranges and custom streams remain forward-only.
+Local paths require explicit authorization through the manager config. Enable local paths only for trusted selectors. HTTP uses a shared web client with bounded buffering and optional proxy routing. It enforces a five-redirect limit, 5-second connect and 10-second read inactivity timeouts, and a 15-second source-open deadline. Public-only mode filters non-public IP literals and DNS results, and validates redirects. The HTTP queue holds four chunks of up to 16 KiB each, plus the current chunk and in-flight transport data. Media header and decode reads have byte and progress budgets. HTTP retries and expired-URL refresh are planned. Unsupported ranges and custom streams remain forward-only.
 
-### Planned YouTube proxy routing
+### Shared web proxy routing
 
-Configure the proxy on the YouTube source. An explicit HTTP(S) proxy URL takes precedence over environment proxy URLs. Otherwise, read `HTTPS_PROXY` or `HTTP_PROXY` for the request scheme, using `ALL_PROXY` as the fallback, and accept the lowercase forms. When no proxy is configured, make direct requests so a deployment on the Linux host can run without a proxy. If a proxy is configured, a missing route, a matching `NO_PROXY` exclusion, or a proxy failure must produce an error before any direct request. Use the same routing policy for metadata, stream resolution, and media downloads, including redirects, retries, and byte ranges.
+The shared web client applies one policy to web requests and redirects, including range requests. New source integrations use the same transport for metadata, resolution, and downloads. The core defaults to direct operation. Embedders can select environment settings or an explicit proxy URL. The CLI reads the environment by default for web inputs. Explicit proxy URLs override environment proxy URLs. A configured proxy makes route gaps and NO_PROXY matches errors.
 
-An operator may configure a private proxy endpoint. Validate the public media destination separately, continue to check every redirect, and keep origin TLS hostname verification. With a conventional HTTP CONNECT tunnel, the proxy resolves the origin hostname and the local client's DNS resolver may see only the proxy. Enforce public-address policy at the proxy's outbound connection or use a tunnel to a prevalidated destination address while preserving the origin's TLS identity. Require a supported design that can enforce this policy before enabling proxied YouTube playback. The direct HTTP source uses its existing local resolver and does not inherit these settings.
+For proxied requests, FerritePlayer resolves the origin locally, filters addresses under the normal network policy, and opens an HTTP CONNECT tunnel to a validated address and port. The original hostname is passed to origin TLS and used for the Host header. HTTPS proxies have a separate TLS handshake using the proxy hostname. Basic proxy credentials travel only on CONNECT. Redirects go through the same checks again, and validated range requests keep redirects disabled. The proxy must allow CONNECT on the actual origin port. Proxy failures return errors without opening a direct origin connection.
 
-Use a recording proxy to verify routing and failure behavior before testing against a live provider. Include metadata, resolver, initial media, redirect, retry, and range paths. Verify that stopping the proxy results in errors and zero direct origin requests, and that direct operation works with proxy settings unset.
+An operator can use a private proxy even in public-only origin mode. Pinning the tunnel target avoids delegating origin DNS resolution to the proxy. The client bounds HTTP headers and preserves connect, read, and open deadlines and cancellation. Direct connections retain Reqwest's platform TLS and guarded DNS resolver. [HTTP CONNECT](https://www.rfc-editor.org/rfc/rfc9110.html#name-connect)
+
+### Web transfer budgets and internet radio
+
+`ManagerConfig::max_http_bytes` enables a cumulative budget for media response bodies. It includes bytes transferred into the queue, media headers, and ICY metadata. A successful or failed seek shares the original track's budget, including range requests and reopened responses. An explicit play request or probe starts with a new budget. The async producer drops an over-budget response and reports `Error::HttpByteLimit` through the decoder and playback handle. HTTP and TLS buffering can read ahead of the application.
+
+The web audio client requests ICY metadata. When an HTTP response declares a valid `icy-metaint`, a forward-only reader drops each inline metadata block before the decoder sees the audio. ICY byte offsets include metadata, so these inputs do not use HTTP range seeking. The initial station label is sanitized and exposed as `TrackTags::station`. Dynamic song titles are a follow-up. Input uses the normal HTTP status line and an existing codec. [Icecast configuration](https://www.icecast.org/docs/icecast-latest/config_file/)
+
+Registered sources can call `SourceRequest::open_http` for media. Requests on that path share the manager's proxy route, origin and TLS checks, cancellation signal, and byte limits.
 
 ## Songbird PCM handoff
 

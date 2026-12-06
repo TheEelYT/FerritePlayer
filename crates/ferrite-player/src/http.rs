@@ -6,9 +6,9 @@ use std::{
 };
 
 use reqwest::{
-    Client, Response, StatusCode,
+    Client, StatusCode,
     dns::{Name, Resolve, Resolving},
-    header::{self, HeaderValue},
+    header::{self, HeaderMap, HeaderValue},
     redirect::Policy,
 };
 use tokio::{runtime::Handle, sync::mpsc, time::timeout};
@@ -17,76 +17,210 @@ use url::{Host, Url};
 
 use crate::{Error, MediaStream, Result};
 
+mod budget;
+mod icy;
+mod proxy;
+pub(crate) use budget::TransferBudget;
+pub use proxy::WebProxy;
+use proxy::{ProxyClient, ProxyResponse};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CHUNK_BYTES: usize = 16 * 1024;
 const QUEUE_CHUNKS: usize = 4;
 const MAX_REDIRECTS: usize = 5;
 pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) struct HttpSource {
-    client: Client,
-    range_client: Client,
-    allow_private: bool,
+    client: WebClient,
 }
 
-impl HttpSource {
-    pub(crate) fn new(allow_private: bool) -> Result<Self> {
-        Self::with_read_timeout(allow_private, Duration::from_secs(10))
+#[derive(Clone)]
+struct WebClient {
+    transport: Transport,
+    allow_private: bool,
+    read_timeout: Duration,
+}
+
+#[derive(Clone)]
+enum Transport {
+    Direct(Client),
+    Proxy(ProxyClient),
+}
+
+struct Response {
+    url: Url,
+    body: ResponseBody,
+}
+
+enum ResponseBody {
+    Direct(reqwest::Response),
+    Proxy(ProxyResponse),
+}
+
+impl Response {
+    fn status(&self) -> StatusCode {
+        match &self.body {
+            ResponseBody::Direct(response) => response.status(),
+            ResponseBody::Proxy(response) => response.status(),
+        }
     }
 
-    fn with_read_timeout(allow_private: bool, read_timeout: Duration) -> Result<Self> {
-        let redirects = Policy::custom(move |attempt| {
-            if attempt.previous().len() > MAX_REDIRECTS {
-                return attempt.error("HTTP redirect limit reached");
-            }
-            if let Err(reason) = validate_url(attempt.url(), allow_private) {
-                return attempt.error(reason);
-            }
-            if attempt
-                .previous()
-                .last()
-                .is_some_and(|previous| previous.scheme() == "https")
-                && attempt.url().scheme() != "https"
-            {
-                return attempt.error("HTTPS redirect to an insecure URL");
-            }
-            attempt.follow()
-        });
-        let build = |policy| {
-            Client::builder()
-                .tls_backend_native()
-                .no_proxy()
-                .redirect(policy)
-                .referer(false)
-                .connect_timeout(Duration::from_secs(5))
-                .read_timeout(read_timeout)
-                .pool_max_idle_per_host(0)
-                .dns_resolver(Arc::new(HttpDns { allow_private }))
-                .build()
-                .map_err(request_error)
+    fn headers(&self) -> &HeaderMap {
+        match &self.body {
+            ResponseBody::Direct(response) => response.headers(),
+            ResponseBody::Proxy(response) => response.headers(),
+        }
+    }
+
+    fn content_length(&self) -> Option<u64> {
+        match &self.body {
+            ResponseBody::Direct(response) => response.content_length(),
+            ResponseBody::Proxy(response) => response.content_length(),
+        }
+    }
+
+    async fn chunk(&mut self) -> io::Result<Option<bytes::Bytes>> {
+        match &mut self.body {
+            ResponseBody::Direct(response) => response.chunk().await.map_err(request_error),
+            ResponseBody::Proxy(response) => response.chunk().await,
+        }
+    }
+}
+
+impl WebClient {
+    fn new(allow_private: bool, proxy: WebProxy, read_timeout: Duration) -> Result<Self> {
+        let transport = if let Some(proxy) = ProxyClient::new(proxy)? {
+            Transport::Proxy(proxy)
+        } else {
+            Transport::Direct(
+                Client::builder()
+                    .tls_backend_native()
+                    .no_proxy()
+                    .redirect(Policy::none())
+                    .referer(false)
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .read_timeout(read_timeout)
+                    .pool_max_idle_per_host(0)
+                    .dns_resolver(Arc::new(HttpDns { allow_private }))
+                    .build()
+                    .map_err(request_error)
+                    .map_err(|error| Error::Source(error.to_string()))?,
+            )
         };
         Ok(Self {
-            client: build(redirects)?,
-            // Keep a validator tied to the final URL from the initial request.
-            range_client: build(Policy::none())?,
+            transport,
             allow_private,
+            read_timeout,
         })
     }
 
-    pub(crate) async fn open(&self, input: &str, cancel: CancellationToken) -> Result<MediaStream> {
+    async fn get(&self, mut url: Url, headers: HeaderMap, follow: bool) -> io::Result<Response> {
+        let mut headers = headers;
+        headers.remove(header::PROXY_AUTHORIZATION);
+        let mut redirects = 0;
+        loop {
+            validate_url(&url, self.allow_private).map_err(io::Error::other)?;
+            let body = match &self.transport {
+                Transport::Direct(client) => ResponseBody::Direct(
+                    client
+                        .get(url.clone())
+                        .headers(headers.clone())
+                        .send()
+                        .await
+                        .map_err(request_error)?,
+                ),
+                Transport::Proxy(client) => ResponseBody::Proxy(
+                    client
+                        .get(
+                            &url,
+                            headers.clone(),
+                            self.allow_private,
+                            CONNECT_TIMEOUT,
+                            self.read_timeout,
+                        )
+                        .await?,
+                ),
+            };
+            let response = Response { url, body };
+            if !follow
+                || !matches!(
+                    response.status(),
+                    StatusCode::MOVED_PERMANENTLY
+                        | StatusCode::FOUND
+                        | StatusCode::SEE_OTHER
+                        | StatusCode::TEMPORARY_REDIRECT
+                        | StatusCode::PERMANENT_REDIRECT
+                )
+            {
+                return Ok(response);
+            }
+            let Some(location) = response.headers().get(header::LOCATION) else {
+                return Ok(response);
+            };
+            if redirects == MAX_REDIRECTS {
+                return Err(io::Error::other("HTTP redirect limit reached"));
+            }
+            url = location
+                .to_str()
+                .ok()
+                .and_then(|location| response.url.join(location).ok())
+                .ok_or_else(|| io::Error::other("invalid HTTP redirect location"))?;
+            if response.url.scheme() == "https" && url.scheme() != "https" {
+                return Err(io::Error::other("HTTPS redirect to an insecure URL"));
+            }
+            if url.origin() != response.url.origin() {
+                headers.remove(header::AUTHORIZATION);
+                headers.remove(header::COOKIE);
+            }
+            redirects += 1;
+        }
+    }
+}
+
+fn identity_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::ACCEPT_ENCODING,
+        HeaderValue::from_static("identity"),
+    );
+    headers
+}
+
+impl HttpSource {
+    pub(crate) fn new(allow_private: bool, proxy: WebProxy) -> Result<Self> {
+        Self::with_read_timeout(allow_private, proxy, Duration::from_secs(10))
+    }
+
+    fn with_read_timeout(
+        allow_private: bool,
+        proxy: WebProxy,
+        read_timeout: Duration,
+    ) -> Result<Self> {
+        Ok(Self {
+            client: WebClient::new(allow_private, proxy, read_timeout)?,
+        })
+    }
+
+    pub(crate) async fn open(
+        &self,
+        input: &str,
+        cancel: CancellationToken,
+        budget: TransferBudget,
+    ) -> Result<MediaStream> {
+        budget
+            .allow_request()
+            .map_err(|error| budget.classify(Error::Io(error)))?;
         if input.len() > 8_192 {
             return Err(Error::Source("HTTP URL exceeds 8 KiB".into()));
         }
         let url = Url::parse(input).map_err(|error| Error::Source(error.to_string()))?;
-        validate_url(&url, self.allow_private).map_err(|reason| Error::Source(reason.into()))?;
+        let mut headers = identity_headers();
+        headers.insert("icy-metadata", HeaderValue::from_static("1"));
         let response = self
             .client
-            .get(url)
-            .header(header::ACCEPT_ENCODING, "identity")
-            .send()
+            .get(url, headers, true)
             .await
-            .map_err(request_error)?
-            .error_for_status()
-            .map_err(request_error)?;
+            .map_err(|error| Error::Source(error.to_string()))?;
         if response.status() != StatusCode::OK {
             return Err(Error::Source(format!(
                 "unexpected HTTP status {}",
@@ -98,19 +232,24 @@ impl HttpSource {
                 "HTTP audio requires identity encoding".into(),
             ));
         }
+        let station = icy::station_name(response.headers());
+        let interval = icy::metadata_interval(response.headers())?;
         let identity = HttpIdentity::from_response(&response);
-        let body = HttpReader::start(response, cancel.clone());
-        Ok(match identity {
-            Some(identity) => MediaStream::from_http_range(RangeReader {
+        let body = HttpReader::start(response, cancel.clone(), budget.clone());
+        let stream = match (interval, identity) {
+            (Some(interval), _) => MediaStream::new(icy::IcyReader::new(body, interval)),
+            (None, Some(identity)) => MediaStream::from_http_range(RangeReader {
                 body: Some(body),
                 identity,
-                client: self.range_client.clone(),
+                client: self.client.clone(),
                 cancel,
+                budget: budget.clone(),
                 runtime: Handle::current(),
                 position: 0,
             }),
-            None => MediaStream::new(body),
-        })
+            (None, None) => MediaStream::new(body),
+        };
+        Ok(stream.with_http(budget, station))
     }
 }
 
@@ -147,25 +286,27 @@ impl HttpIdentity {
             return None;
         }
         Some(Self {
-            url: response.url().clone(),
+            url: response.url.clone(),
             etag: etag.clone(),
             length: response.content_length()?,
         })
     }
 
-    async fn replace_body(&self, client: &Client, start: u64) -> io::Result<Response> {
-        let response = client
-            .get(self.url.clone())
-            .header(header::ACCEPT_ENCODING, "identity")
-            .header(header::RANGE, format!("bytes={start}-"))
-            .header(header::IF_RANGE, self.etag.clone())
-            .send()
-            .await
-            .map_err(|error| io::Error::other(error.without_url()))?;
+    async fn replace_body(&self, client: &WebClient, start: u64) -> io::Result<Response> {
+        let mut headers = identity_headers();
+        headers.insert(
+            header::RANGE,
+            format!("bytes={start}-")
+                .parse()
+                .map_err(io::Error::other)?,
+        );
+        headers.insert(header::IF_RANGE, self.etag.clone());
+        let response = client.get(self.url.clone(), headers, false).await?;
         let expected_range = format!("bytes {start}-{}/{}", self.length - 1, self.length);
         let headers = response.headers();
         if response.status() != StatusCode::PARTIAL_CONTENT
             || !identity_encoding(&response)
+            || headers.contains_key("icy-metaint")
             || headers.get(header::ETAG) != Some(&self.etag)
             || headers
                 .get(header::CONTENT_RANGE)
@@ -196,8 +337,9 @@ fn strong_etag(tag: &HeaderValue) -> bool {
 pub(crate) struct RangeReader {
     body: Option<HttpReader>,
     identity: HttpIdentity,
-    client: Client,
+    client: WebClient,
     cancel: CancellationToken,
+    budget: TransferBudget,
     runtime: Handle,
     position: u64,
 }
@@ -241,6 +383,7 @@ impl Seek for RangeReader {
             // Seek runs on a blocking media worker. Requests and body transport
             // still execute through the Tokio runtime and honor cancellation.
             Some(self.runtime.block_on(async {
+                self.budget.allow_request()?;
                 let response = tokio::select! {
                     biased;
                     _ = self.cancel.cancelled() => return Err(io::Error::other("HTTP seek cancelled")),
@@ -248,7 +391,7 @@ impl Seek for RangeReader {
                         response.map_err(|_| io::ErrorKind::TimedOut)??
                     }
                 };
-                Ok::<_, io::Error>(HttpReader::start(response, self.cancel.clone()))
+                Ok::<_, io::Error>(HttpReader::start(response, self.cancel.clone(), self.budget.clone()))
             })?)
         };
         self.position = next;
@@ -260,6 +403,7 @@ async fn fetch(
     mut response: Response,
     send: mpsc::Sender<io::Result<Vec<u8>>>,
     cancel: CancellationToken,
+    budget: TransferBudget,
 ) {
     // Backpressure comes from the decoder. Unblock its synchronous reader on cancellation.
     tokio::select! {
@@ -270,15 +414,22 @@ async fn fetch(
             loop {
                 match response.chunk().await {
                     Ok(Some(chunk)) => {
-                        for bytes in chunk.chunks(CHUNK_BYTES) {
-                            if send.send(Ok(bytes.to_vec())).await.is_err() {
-                                return;
+                        let admitted = budget.admit(chunk.len());
+                        if admitted < chunk.len() {
+                            // Close the origin before waiting on a full decoder queue.
+                            drop(response);
+                            if queue_body(&send, &chunk[..admitted]).await {
+                                let _ = send.send(Err(budget.error())).await;
                             }
+                            return;
+                        }
+                        if !queue_body(&send, &chunk).await {
+                            return;
                         }
                     }
                     Ok(None) => break,
                     Err(error) => {
-                        let _ = send.send(Err(io::Error::other(error.without_url()))).await;
+                        let _ = send.send(Err(error)).await;
                         break;
                     }
                 }
@@ -287,15 +438,24 @@ async fn fetch(
     }
 }
 
+async fn queue_body(send: &mpsc::Sender<io::Result<Vec<u8>>>, data: &[u8]) -> bool {
+    for bytes in data.chunks(CHUNK_BYTES) {
+        if send.send(Ok(bytes.to_vec())).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
 struct HttpReader {
     recv: mpsc::Receiver<io::Result<Vec<u8>>>,
     current: Cursor<Vec<u8>>,
 }
 
 impl HttpReader {
-    fn start(response: Response, cancel: CancellationToken) -> Self {
+    fn start(response: Response, cancel: CancellationToken, budget: TransferBudget) -> Self {
         let (send, recv) = mpsc::channel(QUEUE_CHUNKS);
-        tokio::spawn(fetch(response, send, cancel));
+        tokio::spawn(fetch(response, send, cancel, budget));
         Self {
             recv,
             current: Cursor::new(Vec::new()),
@@ -406,13 +566,74 @@ fn public_ipv6(ip: Ipv6Addr) -> bool {
         )
 }
 
-fn request_error(error: reqwest::Error) -> Error {
-    Error::Source(error.without_url().to_string())
+fn request_error(error: reqwest::Error) -> io::Error {
+    io::Error::other(error.without_url())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn range_bodies_share_one_transfer_budget() {
+        use std::num::NonZeroU64;
+
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        timeout(Duration::from_secs(5), async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}/audio", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                for (expected_range, response) in [
+                    (false, "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"range\"\r\nContent-Length: 8\r\nConnection: close\r\n\r\n12345678"),
+                    (true, "HTTP/1.1 206 Partial Content\r\nETag: \"range\"\r\nContent-Range: bytes 4-7/8\r\nContent-Length: 4\r\nConnection: close\r\n\r\n5678"),
+                ] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut header = Vec::new();
+                    while !header.ends_with(b"\r\n\r\n") {
+                        assert!(header.len() < 8192);
+                        header.push(socket.read_u8().await.unwrap());
+                    }
+                    let request = String::from_utf8(header).unwrap().to_ascii_lowercase();
+                    assert_eq!(request.contains("range: bytes=4-"), expected_range);
+                    socket.write_all(response.as_bytes()).await.unwrap();
+                }
+            });
+            let source = HttpSource::new(true, WebProxy::Direct).unwrap();
+            let mut media = source.open(
+                &url,
+                CancellationToken::new(),
+                TransferBudget::new(NonZeroU64::new(10)),
+            ).await.unwrap();
+            tokio::task::spawn_blocking(move || {
+                let mut full = [0; 8];
+                let mut filled = 0;
+                while filled != full.len() {
+                    let count = media.read(&mut full[filled..]).unwrap();
+                    assert_ne!(count, 0);
+                    filled += count;
+                }
+                assert_eq!(&full, b"12345678");
+                assert_eq!(media.seek(SeekFrom::Start(4)).unwrap(), 4);
+                let mut partial = [0; 2];
+                let mut filled = 0;
+                while filled != partial.len() {
+                    let count = media.read(&mut partial[filled..]).unwrap();
+                    assert_ne!(count, 0);
+                    filled += count;
+                }
+                assert_eq!(&partial, b"56");
+                assert!(matches!(
+                    media.read(&mut partial).unwrap_err().get_ref().unwrap().downcast_ref::<Error>(),
+                    Some(Error::HttpByteLimit { limit: 10 })
+                ));
+            }).await.unwrap();
+            server.await.unwrap();
+        }).await.unwrap();
+    }
 
     #[tokio::test]
     async fn a_stalled_http_body_times_out() {
@@ -428,8 +649,13 @@ mod tests {
                 .unwrap();
             std::future::pending::<()>().await;
         });
-        let source = HttpSource::with_read_timeout(true, Duration::from_millis(100)).unwrap();
-        let mut audio = source.open(&url, CancellationToken::new()).await.unwrap();
+        let source =
+            HttpSource::with_read_timeout(true, WebProxy::Direct, Duration::from_millis(100))
+                .unwrap();
+        let mut audio = source
+            .open(&url, CancellationToken::new(), TransferBudget::default())
+            .await
+            .unwrap();
         let result = tokio::time::timeout(
             Duration::from_secs(3),
             tokio::task::spawn_blocking(move || audio.read(&mut [0; 1])),

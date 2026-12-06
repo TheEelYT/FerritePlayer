@@ -39,3 +39,20 @@ ffmpeg -f lavfi -i 'aevalsrc=0.22*sin(2*PI*440*t)|0.13*sin(2*PI*660*t):s=48000:d
 ### Packet-preserving passthrough fixture
 
 `stereo-passthrough.opus` repackages the 70 original packets from `stereo.opus` at their full 20 ms lengths. An Ogg packet repack sets OpusHead pre-skip to zero, retains OpusTags, and sets audio page granules to 960 times the cumulative completed packet count. It preserves the packet bytes and their page boundaries. It plays for 1.400 seconds including the encoder delay and padding in the source packets.
+
+## WebM/Opus and MP4/AAC fixtures
+
+These generated tones and the solid-color video are distributed under the project license. The WebM files exercise mono and stereo decoding, Opus delay and end trimming, and selecting audio from a file that also carries video. The AAC-LC files cover a fast-start M4A and a fragmented MP4. Regenerate from this directory with FFmpeg. FFmpeg is only used to generate the fixtures.
+
+```sh
+ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.25' -map_metadata -1 -c:a libopus -b:a 48k mono.webm
+ffmpeg -f lavfi -i 'color=c=blue:size=32x32:rate=10:duration=1.4' -f lavfi -i 'aevalsrc=0.22*sin(2*PI*440*t)|0.13*sin(2*PI*660*t):s=48000:d=1.375' -map_metadata -1 -c:v libvpx-vp9 -deadline realtime -c:a libopus -b:a 64k stereo-video.webm
+ffmpeg -f lavfi -i 'aevalsrc=0.22*sin(2*PI*440*t)|0.13*sin(2*PI*660*t):s=44100:d=0.5' -map_metadata -1 -c:a aac -b:a 96k -movflags +faststart stereo.m4a
+ffmpeg -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.5' -map_metadata -1 -c:a aac -b:a 64k -movflags +empty_moov+default_base_moof+frag_keyframe -frag_duration 150000 mono-fragmented.mp4
+```
+
+The stereo `stereo-mediafoundation.m4a` fixture uses the Windows Media Foundation AAC encoder. It reproduces the old decoder's trailing-bits error using generated audio. Regeneration requires a Windows FFmpeg build with the `aac_mf` encoder.
+
+```sh
+ffmpeg -f lavfi -i 'aevalsrc=0.22*sin(2*PI*440*t)|0.13*sin(2*PI*660*t):s=44100:d=0.4' -map_metadata -1 -c:a aac_mf -b:a 128k -movflags +faststart stereo-mediafoundation.m4a
+```

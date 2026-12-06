@@ -197,7 +197,16 @@ async fn a_24_bit_wav_with_four_byte_samples_seeks_correctly() {
 #[tokio::test]
 async fn compressed_local_seek_matches_uninterrupted_decode() {
     let manager = manager();
-    for (name, milliseconds) in [("tone.flac", 155_u64), ("mp3-vbr.mp3", 1_250)] {
+    for (name, milliseconds) in [
+        ("tone.flac", 155_u64),
+        ("mp3-vbr.mp3", 1_250),
+        #[cfg(feature = "webm")]
+        ("stereo-video.webm", 350),
+        #[cfg(feature = "aac")]
+        ("stereo.m4a", 250),
+        #[cfg(feature = "aac")]
+        ("mono-fragmented.mp4", 250),
+    ] {
         let input = fixture(name);
         let mut player = manager.create_player(PlayerConfig::default()).unwrap();
         player.play(&input).await.unwrap();

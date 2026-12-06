@@ -9,8 +9,8 @@ use crate::{
 };
 
 pub(crate) const SAMPLE_RATE: u32 = 48_000;
-const MAX_PACKET_FRAMES: usize = 5_760;
-const MAX_PACKET_BYTES: usize = 61_440;
+pub(crate) const MAX_PACKET_FRAMES: usize = 5_760;
+pub(crate) const MAX_PACKET_BYTES: usize = 61_440;
 const PASSTHROUGH_FRAMES: usize = 960;
 const PASSTHROUGH_PACKET_BYTES: usize = 1_275;
 const MAX_PASSTHROUGH_PACKETS: usize = 3_000;

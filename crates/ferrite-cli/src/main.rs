@@ -8,6 +8,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::OpenOptions,
     io::{self, BufWriter},
+    num::NonZeroU64,
     path::Path,
     process::ExitCode,
     time::{Duration, Instant},
@@ -20,14 +21,15 @@ use ferrite_player::{
 type CliResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str = "Usage:
-  ferrite-cli play [--start SECONDS] [--volume GAIN] [--allow-private-http] INPUT
-  ferrite-cli probe [--allow-private-http] INPUT
-  ferrite-cli benchmark [--start SECONDS] [--volume GAIN] [--allow-private-http] [--opus] INPUT
+  ferrite-cli play [--start SECONDS] [--volume GAIN] [--allow-private-http] [--web-proxy URL] [--max-http-bytes BYTES] INPUT
+  ferrite-cli probe [--allow-private-http] [--web-proxy URL] [--max-http-bytes BYTES] INPUT
+  ferrite-cli benchmark [--start SECONDS] [--volume GAIN] [--allow-private-http] [--web-proxy URL] [--max-http-bytes BYTES] [--opus] INPUT
   ferrite-cli generate-tone OUTPUT.wav
 
 INPUT is a local WAV, FLAC, or MP3 path or a direct HTTP(S) URL. Use -- before a path starting with '-'.
 GAIN ranges from 0 through 2 (default 1). --start accepts fractional seconds on local files and supported HTTP WAV streams.
---opus requires the Cargo feature opus.
+--max-http-bytes sets a positive cumulative HTTP media body limit for the track.
+--opus requires the Cargo feature opus. Web URLs use proxy environment variables unless --web-proxy is supplied.
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,6 +46,8 @@ struct Args {
     volume: f32,
     start: Duration,
     allow_private_http: bool,
+    web_proxy: Option<String>,
+    max_http_bytes: Option<NonZeroU64>,
     opus: bool,
 }
 
@@ -62,6 +66,8 @@ impl Args {
         let mut volume = 1.0;
         let mut start = Duration::ZERO;
         let mut allow_private_http = false;
+        let mut web_proxy = None;
+        let mut max_http_bytes = None;
         let mut opus = false;
         let input = loop {
             let value = args
@@ -84,6 +90,21 @@ impl Args {
                 Some("--allow-private-http") if command != Command::GenerateTone => {
                     allow_private_http = true;
                 }
+                Some("--web-proxy") if command != Command::GenerateTone => {
+                    let value = args.next().ok_or("missing URL after --web-proxy")?;
+                    web_proxy = Some(value.into_string().map_err(|_| "invalid web proxy URL")?);
+                }
+                Some("--max-http-bytes") if command != Command::GenerateTone => {
+                    let bytes = args
+                        .next()
+                        .ok_or("missing byte limit after --max-http-bytes")?;
+                    let bytes = bytes.to_str().ok_or("invalid HTTP byte limit")?;
+                    max_http_bytes = Some(
+                        bytes
+                            .parse()
+                            .map_err(|_| "HTTP byte limit must be a positive integer")?,
+                    );
+                }
                 Some("--opus") if command == Command::Benchmark => opus = true,
                 Some(option) if option.starts_with('-') => {
                     return Err(format!("unknown option: {option}").into());
@@ -100,6 +121,8 @@ impl Args {
             volume,
             start,
             allow_private_http,
+            web_proxy,
+            max_http_bytes,
             opus,
         }))
     }
@@ -125,11 +148,13 @@ async fn run() -> CliResult<()> {
         return generate_tone(Path::new(&args.input));
     }
     let input = parse_input(&args.input)?;
-    let manager = AudioPlayerManager::new(ManagerConfig {
+    let config = ManagerConfig {
         allow_local_files: true,
         allow_private_http: args.allow_private_http,
+        max_http_bytes: args.max_http_bytes,
         ..ManagerConfig::default()
-    })?;
+    };
+    let manager = audio_manager(config, &input, args.web_proxy)?;
     let work = async {
         match args.command {
             Command::Play => play(&manager, &input, args.volume, args.start).await,
@@ -151,6 +176,28 @@ async fn run() -> CliResult<()> {
             Ok(())
         }
     }
+}
+
+fn audio_manager(
+    config: ManagerConfig,
+    input: &Input,
+    proxy: Option<String>,
+) -> CliResult<AudioPlayerManager> {
+    #[cfg(feature = "http")]
+    if matches!(input, Input::Http(_)) {
+        use ferrite_player::WebProxy;
+        let proxy = proxy.map_or(WebProxy::FromEnvironment, WebProxy::Url);
+        return Ok(AudioPlayerManager::new_with_web_proxy(config, proxy)?);
+    }
+    #[cfg(not(feature = "http"))]
+    let _ = input;
+    if proxy.is_some() {
+        return Err("--web-proxy requires an HTTP(S) input and the http feature".into());
+    }
+    if config.max_http_bytes.is_some() {
+        return Err("--max-http-bytes requires an HTTP(S) input and the http feature".into());
+    }
+    Ok(AudioPlayerManager::new(config)?)
 }
 
 fn parse_input(input: &OsStr) -> CliResult<Input> {
@@ -196,6 +243,7 @@ fn show_metadata(metadata: &TrackMetadata) {
         ("Title", &metadata.tags.title),
         ("Artist", &metadata.tags.artist),
         ("Album", &metadata.tags.album),
+        ("Station", &metadata.tags.station),
     ] {
         if let Some(value) = value {
             println!("{label}: {value}");

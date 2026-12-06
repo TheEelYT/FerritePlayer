@@ -12,10 +12,25 @@ categories = ["multimedia::audio"]
 
 [features]
 default = ["http"]
-http = ["dep:reqwest", "dep:url", "tokio/net"]
+http = [
+    "dep:reqwest", "dep:url", "dep:base64", "dep:bytes", "dep:http-body-util",
+    "dep:hyper", "dep:hyper-util", "dep:ipnet", "dep:native-tls",
+    "dep:percent-encoding", "dep:tokio-native-tls", "tokio/net",
+]
 opus = ["dep:ogg", "dep:opus"]
+webm = ["opus", "dep:soundkit-webm"]
+aac = ["dep:rusty_aac", "dep:soundkit-audio-demux"]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
+bytes = { version = "1", optional = true }
+http-body-util = { version = "0.1", optional = true }
+hyper = { version = "1", features = ["client", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+ipnet = { version = "2", optional = true }
+native-tls = { version = "0.2", optional = true }
+percent-encoding = { version = "2", optional = true }
+tokio-native-tls = { version = "0.3", optional = true }
 claxon = "0.4.3"
 hound = "3.5.1"
 nanomp3 = { version = "0.2.0", default-features = false }
@@ -23,6 +38,9 @@ ogg = { version = "0.9.2", optional = true }
 opus = { package = "opus2", version = "0.4.0", features = ["bundled"], optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"], optional = true }
 rubato = { version = "5.1.0", default-features = false }
+rusty_aac = { version = "2.3.0", default-features = false, optional = true }
+soundkit-audio-demux = { version = "0.14.0", default-features = false, features = ["mp4"], optional = true }
+soundkit-webm = { version = "0.14.0", default-features = false, optional = true }
 thiserror = "2.0"
 tokio = { version = "1.54", features = ["rt", "sync", "macros", "time"] }
 tokio-util = "0.7"

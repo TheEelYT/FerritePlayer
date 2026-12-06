@@ -806,6 +806,173 @@ async fn source_opus_snapshot_preserves_packets_and_holds_a_player_slot() {
     manager.create_player(PlayerConfig::default()).unwrap();
 }
 
+#[cfg(any(feature = "webm", feature = "aac"))]
+struct ContainerFixture {
+    file: &'static str,
+    bytes: &'static [u8],
+    container: Container,
+    rate: u32,
+    channels: u16,
+    frames: usize,
+}
+
+#[cfg(any(feature = "webm", feature = "aac"))]
+const CONTAINER_FIXTURES: &[ContainerFixture] = &[
+    #[cfg(feature = "webm")]
+    ContainerFixture {
+        file: "mono.webm",
+        bytes: include_bytes!("fixtures/mono.webm"),
+        container: Container::WebmOpus,
+        rate: 48_000,
+        channels: 1,
+        frames: 12_000,
+    },
+    #[cfg(feature = "webm")]
+    ContainerFixture {
+        file: "stereo-video.webm",
+        bytes: include_bytes!("fixtures/stereo-video.webm"),
+        container: Container::WebmOpus,
+        rate: 48_000,
+        channels: 2,
+        frames: 66_000,
+    },
+    #[cfg(feature = "aac")]
+    ContainerFixture {
+        file: "stereo.m4a",
+        bytes: include_bytes!("fixtures/stereo.m4a"),
+        container: Container::Mp4Aac,
+        rate: 44_100,
+        channels: 2,
+        frames: 22_050 + 1_024,
+    },
+    #[cfg(feature = "aac")]
+    ContainerFixture {
+        file: "stereo-mediafoundation.m4a",
+        bytes: include_bytes!("fixtures/stereo-mediafoundation.m4a"),
+        container: Container::Mp4Aac,
+        rate: 44_100,
+        channels: 2,
+        frames: 18_432,
+    },
+    #[cfg(feature = "aac")]
+    ContainerFixture {
+        file: "mono-fragmented.mp4",
+        bytes: include_bytes!("fixtures/mono-fragmented.mp4"),
+        container: Container::Mp4Aac,
+        rate: 48_000,
+        channels: 1,
+        frames: 24_000 + 1_024,
+    },
+];
+
+#[cfg(any(feature = "webm", feature = "aac"))]
+impl ContainerFixture {
+    fn config(&self) -> PlayerConfig {
+        PlayerConfig {
+            format: AudioFormat {
+                sample_rate: self.rate,
+                channels: self.channels,
+            },
+            ..PlayerConfig::default()
+        }
+    }
+
+    fn check_pcm(&self, samples: &[f32]) {
+        assert_eq!(
+            samples.len(),
+            self.frames * usize::from(self.channels),
+            "{}",
+            self.file
+        );
+        assert!(
+            samples.iter().all(|sample| sample.is_finite()),
+            "{}",
+            self.file
+        );
+        assert!(
+            samples.iter().any(|sample| sample.abs() > 0.05),
+            "{}",
+            self.file
+        );
+        if self.channels == 2 {
+            let (stereo, _) = samples.as_chunks::<2>();
+            let (left, right) = stereo.iter().fold((0.0, 0.0), |(left, right), frame| {
+                (left + frame[0].powi(2), right + frame[1].powi(2))
+            });
+            assert!(right > 0.0 && left > 2.0 * right, "{}", self.file);
+            assert!(
+                stereo.iter().any(|[left, right]| left * right < -0.01),
+                "{}",
+                self.file
+            );
+        }
+    }
+}
+
+#[cfg(any(feature = "webm", feature = "aac"))]
+#[tokio::test]
+async fn webm_and_mp4_files_decode_at_native_rate_with_distinct_channels() {
+    let manager = AudioPlayerManager::new(ManagerConfig {
+        allow_local_files: true,
+        ..ManagerConfig::default()
+    })
+    .unwrap();
+    for fixture in CONTAINER_FIXTURES {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(fixture.file);
+        let mut player = manager.create_player(fixture.config()).unwrap();
+        let metadata = player.play(&Input::File(path)).await.unwrap();
+        assert_eq!(metadata.container, fixture.container);
+        assert_eq!(metadata.sample_rate, fixture.rate);
+        assert_eq!(metadata.channels, fixture.channels);
+        assert_eq!(metadata.source_bits_per_sample(), None);
+        fixture.check_pcm(&collect(&mut player).await);
+    }
+}
+
+#[cfg(any(feature = "webm", feature = "aac"))]
+#[tokio::test]
+async fn truncated_webm_and_mp4_report_a_playback_error() {
+    for fixture in CONTAINER_FIXTURES {
+        let truncated = &fixture.bytes[..fixture.bytes.len() / 2];
+        let manager = manager(truncated, ManagerConfig::default()).await;
+        let mut player = manager.create_player(fixture.config()).unwrap();
+        player.play(&input()).await.unwrap();
+        let result = tokio::time::timeout(TIMEOUT, async {
+            loop {
+                match player.next_frame().await {
+                    Ok(Some(_)) => continue,
+                    result => break result,
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            matches!(result, Err(Error::Io(_) | Error::Decode(_))),
+            "{}: {result:?}",
+            fixture.file
+        );
+    }
+}
+
+#[cfg(feature = "aac")]
+#[tokio::test]
+async fn mp4_rejects_compact_oversized_sample_index_before_demuxing() {
+    let file = include_bytes!("fixtures/stereo.m4a");
+    let mut oversized = file.to_vec();
+    let tag = file
+        .windows(4)
+        .position(|window| window == b"stsz")
+        .unwrap();
+    oversized[tag + 12..tag + 16].copy_from_slice(&1_000_000_u32.to_be_bytes());
+    let manager = manager(oversized, ManagerConfig::default()).await;
+    assert!(
+        matches!(manager.probe(&input()).await, Err(Error::Io(error)) if error.to_string().contains("sample index"))
+    );
+}
+
 #[cfg(feature = "http")]
 mod http {
     use super::*;
@@ -865,6 +1032,141 @@ mod http {
             assert_eq!(player.next_frame().await.unwrap().unwrap().sample_frames, 960);
             finish.send(()).unwrap();
             assert_eq!(collect(&mut player).await.len(), (8_000 - 960) * 2);
+            server.await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn icy_metadata_is_removed_and_the_station_is_reported() {
+        tokio::time::timeout(TIMEOUT, async {
+            let baseline = manager(MP3_VBR, ManagerConfig::default()).await;
+            let mut expected = baseline.create_player(PlayerConfig::default()).unwrap();
+            expected.play(&input()).await.unwrap();
+            let expected_pcm = collect(&mut expected).await;
+
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = format!("http://{}/radio", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut socket, request) = request(&listener).await;
+                assert!(request.to_ascii_lowercase().contains("icy-metadata: 1\r\n"));
+                socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: audio/mpeg\r\nIcy-Name: Ferrite Fixture Radio\r\nIcy-MetaInt: 601\r\nConnection: close\r\n\r\n").await.unwrap();
+                for (index, audio) in MP3_VBR.chunks(601).enumerate() {
+                    chunk(&mut socket, audio).await;
+                    if audio.len() == 601 {
+                        if index == 0 {
+                            chunk(&mut socket, &[2]).await;
+                            chunk(&mut socket, b"StreamTitle='Generated tone';\0\0\0").await;
+                        } else {
+                            chunk(&mut socket, &[0]).await;
+                        }
+                    }
+                }
+                socket.write_all(b"0\r\n\r\n").await.unwrap();
+            });
+            let manager = private_test_manager();
+            let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+            let metadata = player.play(&Input::Http(url)).await.unwrap();
+            assert_eq!(metadata.container, Container::Mp3);
+            assert_eq!(metadata.tags.station.as_deref(), Some("Ferrite Fixture Radio"));
+            assert_eq!(metadata.tags.title.as_deref(), Some("FerritePlayer generated VBR tone"));
+            assert!(matches!(player.seek(Duration::from_millis(20)).await, Err(Error::SeekUnsupported)));
+            assert_eq!(collect(&mut player).await, expected_pcm);
+            server.await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn managed_custom_http_stream_uses_proxy_and_reports_a_body_limit() {
+        struct WebFixture(String);
+
+        impl AudioSource for WebFixture {
+            fn open<'a>(&'a self, request: SourceRequest<'a>) -> SourceFuture<'a> {
+                Box::pin(async move { request.open_http(&self.0).await.map(Some) })
+            }
+        }
+
+        tokio::time::timeout(TIMEOUT, async {
+            let proxy = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = proxy.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut socket, connect) = request(&proxy).await;
+                assert!(connect.starts_with("CONNECT 93.184.216.34:80 HTTP/1.1"));
+                socket.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    assert!(head.len() < 8_192);
+                    head.push(socket.read_u8().await.unwrap());
+                }
+                assert!(head.starts_with(b"GET /live.wav HTTP/1.1"));
+                socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").await.unwrap();
+                chunk(&mut socket, &wav(48_000, 1, 3_000, [8_192, 0])).await;
+                // The client should close the connection without waiting for the final chunk.
+                assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+            });
+            let manager = AudioPlayerManager::new_with_web_proxy(
+                ManagerConfig {
+                    max_http_bytes: std::num::NonZeroU64::new(4_500),
+                    ..ManagerConfig::default()
+                },
+                ferrite_player::WebProxy::Url(format!("http://{address}")),
+            ).unwrap();
+            manager.register_source(WebFixture("http://93.184.216.34/live.wav".into())).await;
+            let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+            let mut events = player.subscribe();
+            player.play(&input()).await.unwrap();
+            for _ in 0..2 {
+                assert_eq!(player.next_frame().await.unwrap().unwrap().sample_frames, 960);
+            }
+            assert!(matches!(
+                player.next_frame().await,
+                Err(Error::HttpByteLimit { limit: 4_500 })
+            ));
+            while let Ok(event) = events.recv().await {
+                if let PlaybackEvent::Failed { message } = event {
+                    assert!(message.contains("4500-byte transfer limit"));
+                    break;
+                }
+            }
+            server.await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_failed_http_seek_cannot_reset_the_budget_of_an_active_track() {
+        tokio::time::timeout(TIMEOUT, async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let url = Input::Http(format!("http://{}/audio", listener.local_addr().unwrap()));
+            let audio = wav(48_000, 1, 1_000, [8_192, 0]);
+            let limit = audio.len() as u64;
+            let server = tokio::spawn(async move {
+                for _ in 0..2 {
+                    let (mut socket, request) = request(&listener).await;
+                    assert!(!request.to_ascii_lowercase().contains("range:"));
+                    let headers = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nETag: \"budget-fixture\"\r\nConnection: close\r\n\r\n",
+                        audio.len()
+                    );
+                    socket.write_all(headers.as_bytes()).await.unwrap();
+                    socket.write_all(&audio).await.unwrap();
+                }
+            });
+            let manager = AudioPlayerManager::new(ManagerConfig {
+                allow_private_http: true,
+                max_http_bytes: std::num::NonZeroU64::new(limit),
+                ..ManagerConfig::default()
+            }).unwrap();
+            let mut player = manager.create_player(PlayerConfig::default()).unwrap();
+            player.play(&url).await.unwrap();
+            assert_eq!(player.next_frame().await.unwrap().unwrap().sample_frames, 960);
+            assert!(matches!(
+                player.seek(Duration::from_millis(10)).await,
+                Err(Error::HttpByteLimit { limit: hit }) if hit == limit
+            ));
+            assert_eq!(player.next_frame().await.unwrap().unwrap().sample_frames, 40);
+            assert!(player.next_frame().await.unwrap().is_none());
+
+            player.play(&url).await.unwrap();
+            assert_eq!(collect(&mut player).await.len(), 2_000);
             server.await.unwrap();
         }).await.unwrap();
     }
@@ -935,6 +1237,38 @@ mod http {
             assert_eq!(collect(&mut player).await.len(), (OPUS_FIXTURE_FRAMES - 960) * 2);
             server.await.unwrap();
         }).await.unwrap();
+    }
+
+    #[cfg(any(feature = "webm", feature = "aac"))]
+    #[tokio::test]
+    async fn webm_and_mp4_frames_arrive_before_http_response_finishes() {
+        for fixture in CONTAINER_FIXTURES {
+            tokio::time::timeout(TIMEOUT, async {
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let url = format!("http://{}/audio", listener.local_addr().unwrap());
+                let (finish, wait) = oneshot::channel();
+                let server = tokio::spawn(async move {
+                    let (mut socket, _) = request(&listener).await;
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").await.unwrap();
+                    let body = fixture.bytes;
+                    let split = body.len() / 2;
+                    chunk(&mut socket, &body[..2]).await;
+                    chunk(&mut socket, &body[2..split]).await;
+                    wait.await.unwrap();
+                    chunk(&mut socket, &body[split..]).await;
+                    socket.write_all(b"0\r\n\r\n").await.unwrap();
+                });
+                let manager = private_test_manager();
+                let mut player = manager.create_player(fixture.config()).unwrap();
+                assert_eq!(player.play(&Input::Http(url)).await.unwrap().container, fixture.container);
+                let first = player.next_frame().await.unwrap().unwrap();
+                let FrameData::Pcm(mut samples) = first.data else { panic!("expected PCM") };
+                finish.send(()).unwrap();
+                samples.extend(collect(&mut player).await);
+                fixture.check_pcm(&samples);
+                server.await.unwrap();
+            }).await.unwrap_or_else(|_| panic!("{} stalled before HTTP EOF", fixture.file));
+        }
     }
 
     #[tokio::test]

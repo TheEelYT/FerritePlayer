@@ -1,4 +1,5 @@
 use std::{
+    num::NonZeroU64,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
@@ -8,6 +9,9 @@ use std::{
 
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore, broadcast, mpsc};
 use tokio_util::sync::{CancellationToken, DropGuard};
+
+#[cfg(feature = "http")]
+use crate::http::TransferBudget;
 
 use crate::{
     AudioFormat, AudioFrame, AudioSource, Error, FrameData, Input, Output, PlaybackEvent,
@@ -27,6 +31,9 @@ pub struct ManagerConfig {
     pub allow_local_files: bool,
     /// Also allow private, loopback, and other non-public HTTP destinations.
     pub allow_private_http: bool,
+    /// A per-playback budget for HTTP media body bytes, shared across seeks.
+    /// Probes and new playback requests each get a fresh budget.
+    pub max_http_bytes: Option<NonZeroU64>,
 }
 
 impl Default for ManagerConfig {
@@ -38,6 +45,7 @@ impl Default for ManagerConfig {
             max_workers: cores.clamp(2, 8),
             allow_local_files: false,
             allow_private_http: false,
+            max_http_bytes: None,
         }
     }
 }
@@ -153,6 +161,23 @@ impl ExactSizeIterator for StereoOpusTrack {}
 
 impl AudioPlayerManager {
     pub fn new(config: ManagerConfig) -> Result<Self> {
+        Self::from_config(
+            config,
+            #[cfg(feature = "http")]
+            crate::WebProxy::Direct,
+        )
+    }
+
+    /// Create a manager with one routing policy for its web requests.
+    #[cfg(feature = "http")]
+    pub fn new_with_web_proxy(config: ManagerConfig, proxy: crate::WebProxy) -> Result<Self> {
+        Self::from_config(config, proxy)
+    }
+
+    fn from_config(
+        config: ManagerConfig,
+        #[cfg(feature = "http")] proxy: crate::WebProxy,
+    ) -> Result<Self> {
         if [
             config.max_players,
             config.max_open_streams,
@@ -171,7 +196,7 @@ impl AudioPlayerManager {
             workers: Arc::new(Semaphore::new(config.max_workers)),
             sources: RwLock::new(Vec::new()),
             #[cfg(feature = "http")]
-            http: crate::http::HttpSource::new(config.allow_private_http)?,
+            http: crate::http::HttpSource::new(config.allow_private_http, proxy)?,
             config,
         })))
     }
@@ -220,7 +245,14 @@ impl AudioPlayerManager {
         let slot = self.player_slot()?;
         let cancel = CancellationToken::new();
         let _cancel_on_drop = cancel.clone().drop_guard();
-        let opened = self.open(input, &cancel).await?;
+        let opened = self
+            .open(
+                input,
+                &cancel,
+                #[cfg(feature = "http")]
+                None,
+            )
+            .await?;
         self.0
             .run(&cancel, move || {
                 let Opened {
@@ -246,11 +278,27 @@ impl AudioPlayerManager {
     pub async fn probe(&self, input: &Input) -> Result<TrackMetadata> {
         let cancel = CancellationToken::new();
         let _cancel_on_drop = cancel.clone().drop_guard();
-        let opened = self.open(input, &cancel).await?;
+        let opened = self
+            .open(
+                input,
+                &cancel,
+                #[cfg(feature = "http")]
+                None,
+            )
+            .await?;
         Ok(opened.decoder.metadata)
     }
 
-    async fn open(&self, input: &Input, cancel: &CancellationToken) -> Result<Opened> {
+    async fn open(
+        &self,
+        input: &Input,
+        cancel: &CancellationToken,
+        #[cfg(feature = "http")] inherited_budget: Option<&TransferBudget>,
+    ) -> Result<Opened> {
+        #[cfg(feature = "http")]
+        let budget = inherited_budget
+            .cloned()
+            .unwrap_or_else(|| TransferBudget::new(self.0.config.max_http_bytes));
         let slot = self
             .0
             .streams
@@ -263,9 +311,17 @@ impl AudioPlayerManager {
             }
             Input::File(_) => None,
             _ => Some(
-                tokio::time::timeout(Duration::from_secs(15), self.open_source(input, cancel))
-                    .await
-                    .map_err(|_| Error::Source("stream open timed out".into()))??,
+                tokio::time::timeout(
+                    Duration::from_secs(15),
+                    self.open_source(
+                        input,
+                        cancel,
+                        #[cfg(feature = "http")]
+                        budget,
+                    ),
+                )
+                .await
+                .map_err(|_| Error::Source("stream open timed out".into()))??,
             ),
         };
         let path = match input {
@@ -280,14 +336,14 @@ impl AudioPlayerManager {
                 let (stream, restart) = match (stream, path) {
                     (Some(stream), _) => {
                         #[cfg(feature = "http")]
-                        let restart =
-                            stream
-                                .http_identity()
-                                .cloned()
-                                .map(|identity| RestartSource {
-                                    input: requested,
-                                    http: Some(identity),
-                                });
+                        let restart = stream
+                            .http_identity()
+                            .cloned()
+                            .filter(|_| matches!(requested, Input::Http(_)))
+                            .map(|identity| RestartSource {
+                                input: requested,
+                                http: Some(identity),
+                            });
                         #[cfg(not(feature = "http"))]
                         let restart = None;
                         (stream, restart)
@@ -319,10 +375,11 @@ impl AudioPlayerManager {
         &self,
         input: &Input,
         cancel: &CancellationToken,
+        #[cfg(feature = "http")] budget: TransferBudget,
     ) -> Result<crate::MediaStream> {
         #[cfg(feature = "http")]
         if let Input::Http(url) = input {
-            return self.0.http.open(url, cancel.clone()).await;
+            return self.0.http.open(url, cancel.clone(), budget).await;
         }
         if let Input::Custom(_) = input {
             let sources = self.0.sources.read().await.clone();
@@ -330,6 +387,10 @@ impl AudioPlayerManager {
                 let request = SourceRequest {
                     input,
                     cancel: cancel.clone(),
+                    #[cfg(feature = "http")]
+                    http: &self.0.http,
+                    #[cfg(feature = "http")]
+                    http_budget: &budget,
                 };
                 if let Some(stream) = source.open(request).await? {
                     return Ok(stream);
@@ -404,6 +465,8 @@ impl RestartSource {
 }
 
 struct RestartTrack {
+    #[cfg(feature = "http")]
+    http_budget: TransferBudget,
     source: RestartSource,
     metadata: TrackMetadata,
 }
@@ -502,7 +565,15 @@ impl Player {
         if !time.is_zero() && !can_reopen {
             return Err(Error::SeekUnsupported);
         }
-        let mut opened = self.manager.open(input, cancel).await?;
+        let mut opened = self
+            .manager
+            .open(
+                input,
+                cancel,
+                #[cfg(feature = "http")]
+                previous.map(|track| &track.http_budget),
+            )
+            .await?;
         let metadata = opened.decoder.metadata.clone();
         let source = opened
             .restart
@@ -519,6 +590,8 @@ impl Player {
         let range_seek = source.as_ref().is_some_and(RestartSource::is_remote)
             && (!time.is_zero() || previous.is_some());
         let restart = source.map(|source| RestartTrack {
+            #[cfg(feature = "http")]
+            http_budget: opened.decoder.http_budget.clone(),
             source,
             metadata: metadata.clone(),
         });

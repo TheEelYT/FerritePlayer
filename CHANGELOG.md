@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Added shared HTTP(S) proxy routing for web requests, including redirects and validated byte ranges. The CLI reads standard environment settings and accepts an explicit proxy URL.
+- Added optional cumulative HTTP media limits shared across range requests and seeks, with a typed limit error and cancellation of the response body.
+- Added direct HTTP Icecast and ICY input with bounded metadata stripping and station names.
+- Added `SourceRequest::open_http` so registered sources can open media with the manager's shared proxy, destination, cancellation, and transfer limits.
+- Added optional WebM/Matroska Opus and MP4/M4A AAC-LC decoding for local files, registered sources, and direct HTTP streams. MP4 supports fast-start files and self-contained fragmented files, including AAC-LC streams encoded by Windows Media Foundation.
+
 ## 0.2.0
 
 - Added the optional `ferrite-songbird` PCM adapter with bounded handoff, startup offsets, and independent track events.

@@ -20,7 +20,13 @@ pub enum Input {
 }
 
 /// A media stream from a source. Implementations should bound their read latency.
-pub struct MediaStream(StreamReader);
+pub struct MediaStream {
+    reader: StreamReader,
+    #[cfg(feature = "http")]
+    pub(crate) http_budget: crate::http::TransferBudget,
+    #[cfg(feature = "http")]
+    pub(crate) station: Option<String>,
+}
 
 enum StreamReader {
     Forward(Box<dyn Read + Send>),
@@ -30,30 +36,50 @@ enum StreamReader {
 }
 
 impl MediaStream {
+    fn from_reader(reader: StreamReader) -> Self {
+        Self {
+            reader,
+            #[cfg(feature = "http")]
+            http_budget: Default::default(),
+            #[cfg(feature = "http")]
+            station: None,
+        }
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) fn with_http(
+        mut self,
+        budget: crate::http::TransferBudget,
+        station: Option<String>,
+    ) -> Self {
+        self.http_budget = budget;
+        self.station = station;
+        self
+    }
     /// Wrap a forward-only blocking reader. Reads run on the manager's bounded worker pool.
     pub fn new(reader: impl Read + Send + 'static) -> Self {
-        Self(StreamReader::Forward(Box::new(reader)))
+        Self::from_reader(StreamReader::Forward(Box::new(reader)))
     }
 
     pub(crate) fn from_file(file: File) -> Self {
-        Self(StreamReader::File(file))
+        Self::from_reader(StreamReader::File(file))
     }
 
     #[cfg(feature = "http")]
     pub(crate) fn from_http_range(reader: crate::http::RangeReader) -> Self {
-        Self(StreamReader::HttpRange(Box::new(reader)))
+        Self::from_reader(StreamReader::HttpRange(Box::new(reader)))
     }
 
     #[cfg(feature = "http")]
     pub(crate) fn http_identity(&self) -> Option<&crate::http::HttpIdentity> {
-        match &self.0 {
+        match &self.reader {
             StreamReader::HttpRange(reader) => Some(reader.identity()),
             _ => None,
         }
     }
 
     pub(crate) fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        match &mut self.0 {
+        match &mut self.reader {
             StreamReader::Forward(reader) => reader.read(output),
             StreamReader::File(file) => file.read(output),
             #[cfg(feature = "http")]
@@ -62,7 +88,7 @@ impl MediaStream {
     }
 
     pub(crate) fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        match &mut self.0 {
+        match &mut self.reader {
             StreamReader::Forward(_) => Err(io::ErrorKind::Unsupported.into()),
             StreamReader::File(file) => file.seek(position),
             #[cfg(feature = "http")]
@@ -90,11 +116,24 @@ impl SourceCancellation {
 pub struct SourceRequest<'a> {
     pub(crate) input: &'a Input,
     pub(crate) cancel: CancellationToken,
+    #[cfg(feature = "http")]
+    pub(crate) http: &'a crate::http::HttpSource,
+    #[cfg(feature = "http")]
+    pub(crate) http_budget: &'a crate::http::TransferBudget,
 }
 
 impl SourceRequest<'_> {
     pub fn input(&self) -> &Input {
         self.input
+    }
+
+    /// Open an HTTP(S) media URL using the manager's proxy, destination,
+    /// cancellation, and cumulative byte-budget policies.
+    #[cfg(feature = "http")]
+    pub async fn open_http(&self, url: &str) -> Result<MediaStream> {
+        self.http
+            .open(url, self.cancel.clone(), self.http_budget.clone())
+            .await
     }
 
     pub fn cancellation(&self) -> SourceCancellation {

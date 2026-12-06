@@ -19,7 +19,7 @@ if ($cmake) { $env:Path = (Split-Path $cmake) + ';' + $env:Path }
 cmake --version
 ```
 
-`device` is a default CLI feature and can be disabled for headless use. `http` uses the platform TLS backend. `opus` builds the bundled libopus implementation for Ogg Opus input and raw Opus output. See [dependency details](docs/dependencies.md) for the rationale and notices.
+`device` is a default CLI feature and can be disabled for headless use. `http` uses the platform TLS backend. `opus` builds the bundled libopus implementation for Ogg Opus input and raw Opus output. The `webm` feature adds WebM/Matroska Opus and enables `opus`. The independent `aac` feature adds MP4/M4A AAC-LC playback. See [dependency details](docs/dependencies.md) for the rationale and notices.
 
 ## Verify a change
 
@@ -30,6 +30,8 @@ cargo test --workspace --locked
 cargo test --workspace --all-features --locked
 cargo test -p ferrite-player --no-default-features --locked
 cargo test -p ferrite-player --no-default-features --features opus --locked
+cargo test -p ferrite-player --no-default-features --features webm --locked
+cargo test -p ferrite-player --no-default-features --features aac --locked
 cargo test -p ferrite-songbird --no-default-features --features driver --locked
 cargo test -p ferrite-songbird --no-default-features --features passthrough --locked
 cargo check --workspace --no-default-features --locked

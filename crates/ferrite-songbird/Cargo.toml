@@ -14,7 +14,7 @@ driver = ["dep:ferrite-player", "dep:songbird", "dep:symphonia", "dep:tokio", "d
 passthrough = ["driver", "ferrite-player/opus"]
 
 [dependencies]
-ferrite-player = { version = "0.2.0", path = "../ferrite-player", default-features = false, optional = true }
+ferrite-player = { version = "0.3.0", path = "../ferrite-player", default-features = false, optional = true }
 songbird = { version = "0.6.1", default-features = false, features = ["driver", "native", "tungstenite"], optional = true }
 # Enable the raw f32 PCM decoder in Songbird's Symphonia registry.
 symphonia = { version = "0.5.5", default-features = false, features = ["pcm"], optional = true }
