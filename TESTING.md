@@ -530,13 +530,13 @@ $fixtures = '.\crates\ferrite-player\tests\fixtures'
 
 ### Verify an authorized stream through FerriteYTSource
 
-Use FerriteYTSource with its `webm` and `aac` features and the sibling FerritePlayer checkout. Register the source, map an authorized WebM/Opus URL and an authorized MP4/AAC-LC URL in the source catalog, then use its player input for each. Use the configured proxy when required.
+On MX Linux, run SteveBot in direct mode and play a short authorized video in Discord with FerriteYTSource's `webm` and `aac` features enabled. Replay the same URL from a SteveBot test build that enables only the source's `aac` feature.
 
-**Expected** FerritePlayer reports the matching container, delivers PCM while the response streams, and ends normally. If a configured proxy fails, playback returns a routing error.
+**Expected** SteveBot reports `container=WebmOpus` on the first pass and `container=Mp4Aac` on the AAC-only pass. Both play cleanly through the end in the voice channel.
 
-**Result** ______
+**Result** Pass (owner-verified on MX Linux)
 
-**Observations** ______
+**Observations** The owner heard both passes in Discord. Disabling `webm` on the FerriteYTSource dependency switched the input to `Mp4Aac`. SteveBot used direct connections on MX Linux. The owner previously verified Windows bot playback with Tinyproxy.
 
 ### Automated and CLI verification
 
@@ -544,7 +544,7 @@ Windows passed 50 default and 72 all-feature workspace tests, including doctests
 
 All four generated fixtures delivered PCM before the local HTTP response finished. The Windows release CLI probed the stereo WebM and M4A fixtures and decoded 0.521 seconds from the fragmented mono AAC fixture. The automated tests also verify stereo channel separation, WebM delay and trimming, local seek, and errors on truncated inputs or oversized MP4 sample indexes.
 
-FerriteYTSource passed all 11 tests against the sibling checkout, including WebM preference and AAC fallback through its local test proxy. Windows device listening, live authorized-source listening, and macOS verification are pending.
+FerriteYTSource passed all 11 tests against the sibling checkout, including WebM preference and AAC fallback through its local test proxy. Hosted checks for development commit `1b3cd63` passed on Windows, Linux, and macOS, along with the Rust 1.89 feature checks and dependency licensing. [Rust CI run](https://github.com/TheEelYT/FerritePlayer/actions/runs/47658805299)
 
 ### AAC trailing-bits regression
 

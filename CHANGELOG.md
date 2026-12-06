@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0
 
 - Added shared HTTP(S) proxy routing for web requests, including redirects and validated byte ranges. The CLI reads standard environment settings and accepts an explicit proxy URL.
 - Added optional cumulative HTTP media limits shared across range requests and seeks, with a typed limit error and cancellation of the response body.

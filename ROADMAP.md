@@ -45,15 +45,18 @@
 
 ### 2. Online source integrations
 
-- Begin YouTube testing after shared proxy routing passes verification. Use the shared transport throughout every web source, including metadata and media requests.
 - [x] Decode WebM/Matroska Opus with the existing libopus decoder. Verify generated mono and stereo fixtures locally and over HTTP, including audio in a video container, timing, and truncated input.
 - [x] Decode fast-start MP4/M4A and self-contained fragmented MP4 with AAC-LC. Verify local and streamed playback with generated fixtures and audit the dependency licenses.
 - [x] Verify WebM selection and AAC fallback through the separate FerriteYTSource project with generated proxy fixtures.
-- Verify both formats through FerriteYTSource using live authorized media URLs.
-- Add accurate AAC edit-list timing and evaluate seekable MP4 files with metadata at the end.
-- Evaluate eligible SoundCloud sources and add search, playlists, and bounded metadata handling.
+- [x] Verify WebM/Opus and MP4/AAC-LC listening through FerriteYTSource and SteveBot on MX Linux.
 - [x] Support direct HTTP(S) internet radio with ICY metadata stripping and station names.
 - [x] Add per-playback HTTP transfer budgets across seeks and shared managed HTTP access for registered sources.
+- [x] Obtain owner approval for the v0.3.0 GitHub release.
+
+## Online-source follow-up
+
+- Add accurate AAC edit-list timing and evaluate seekable MP4 files with metadata at the end.
+- Evaluate eligible SoundCloud sources and add search, playlists, and bounded metadata handling.
 - Add live ICY song titles and evaluate station playlist formats alongside HLS.
 - Improve HTTP retry and URL recovery. Evaluate Bandcamp and service metadata matching for Spotify, Apple Music, and Deezer.
 

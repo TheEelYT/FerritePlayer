@@ -2,7 +2,7 @@
 
 A lightweight, high-performance, extensible audio player library written in Rust, inspired by LavaPlayer. Designed for Discord music bots and general-purpose audio streaming.
 
-FerritePlayer plays mono and stereo WAV, native FLAC, and MP3 files and streams, with optional Ogg Opus, WebM/Matroska Opus, and MP4/M4A AAC-LC input. FerritePlayer owns decoding, resampling, channel conversion, and bounded buffering. Your application consumes PCM frames or enables the optional Opus encoder. A standalone CLI plays audio through your default device and can probe inputs or measure decode throughput.
+FerritePlayer 0.3.0 plays mono and stereo WAV, native FLAC, and MP3 files and streams, with optional Ogg Opus, WebM/Matroska Opus, and MP4/M4A AAC-LC input. FerritePlayer owns decoding, resampling, channel conversion, and bounded buffering. Your application consumes PCM frames or enables the optional Opus encoder. A standalone CLI plays audio through your default device and can probe inputs or measure decode throughput.
 
 ## Build and listen
 
@@ -45,7 +45,7 @@ Depend on the GitHub release tag from Cargo.
 
 ```toml
 [dependencies]
-ferrite-player = { git = "https://github.com/TheEelYT/FerritePlayer.git", tag = "v0.2.0" }
+ferrite-player = { git = "https://github.com/TheEelYT/FerritePlayer.git", tag = "v0.3.0" }
 ```
 
 For a local checkout, use its library crate as a path dependency.
@@ -59,7 +59,7 @@ Create an `AudioPlayerManager` inside a Tokio application, call `create_player`,
 
 Enable `opus` for Ogg Opus input and raw 20 ms libopus output. CMake and a C compiler are build-time requirements for that feature. See [CONTRIBUTING.md](CONTRIBUTING.md) for Visual Studio's bundled CMake path. Fetching dependencies requires network access on a fresh checkout. Playback runs without Java, FFmpeg, Python, or yt-dlp.
 
-| Format | Development build |
+| Format | 0.3.0 support |
 | --- | --- |
 | RIFF WAV | Mono/stereo integer PCM (8, 16, 24, or 32 bit) and 32-bit IEEE float, 8–192 kHz |
 | Native FLAC | Mono/stereo, 8–192 kHz, verified with 16-bit mono and 24-bit stereo fixtures |
